@@ -35,6 +35,8 @@ export default function PostsList({ feedType }: { feedType: string }) {
     ["posts", feedType], //* Unique key per feed type
     endpoint,
     20,
+    {},
+    "cursor",
   );
 
   //* 2. Flatten the nested pages into a single array

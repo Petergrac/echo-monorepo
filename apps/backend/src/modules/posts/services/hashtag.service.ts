@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { QueryRunner, Repository } from 'typeorm';
 import { Hashtag } from '../entities/hashtag.entity';
 import { PostHashtag } from '../entities/hashtag.entity';
 import { Post } from '../entities/post.entity';
@@ -104,6 +104,31 @@ export class HashtagService {
       throw error;
     } finally {
       await queryRunner.release();
+    }
+  }
+
+  //TODO ==================== DELETE A POST'S HASHTAG LINKS (for edit re-extraction) ====================
+  async deletePostHashtags(
+    postId: string,
+    queryRunner: QueryRunner,
+  ): Promise<void> {
+    const links = await queryRunner.manager.find(PostHashtag, {
+      where: { post: { id: postId } },
+      relations: ['hashtag'],
+    });
+    if (links.length === 0) return;
+
+    await queryRunner.manager.delete(
+      PostHashtag,
+      links.map((l) => l.id),
+    );
+    for (const link of links) {
+      await queryRunner.manager.decrement(
+        Hashtag,
+        { id: link.hashtag.id },
+        'postCount',
+        1,
+      );
     }
   }
 

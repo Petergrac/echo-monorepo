@@ -2,11 +2,18 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  ConflictException,
+  BadRequestException,
   Inject,
+  Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Post, PostVisibility } from '../entities/post.entity';
-import { DataSource, Repository } from 'typeorm';
+import {
+  DataSource,
+  OptimisticLockVersionMismatchError,
+  Repository,
+} from 'typeorm';
 import { AuditLogService } from '../../../common/services/audit.service';
 import { CreatePostDto } from '../dto/create-post.dto';
 import { UpdatePostDto } from '../dto/update-post.dto';
@@ -24,12 +31,19 @@ import { NotificationsService } from '../../notifications/services/notifications
 import type { Cache } from 'cache-manager';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { PostStatusService } from './post-status.service';
-import { buildPageMeta } from '../../../common/pagination/build-page-meta';
-import { EditSpec, MediaMeta } from '@echo/shared';
+import type { Cursor, CursorPage, EditSpec, MediaMeta } from '@echo/shared';
 import { MediaResponseDto } from '../dto/media-response.dto';
+import { RedisService } from '../../../common/redis/redis.service';
+import {
+  applyCreatedAtCursor,
+  buildCursorPage,
+  decodeRequestCursor,
+} from '../../../common/pagination/apply-cursor';
 
 @Injectable()
 export class PostsService {
+  private readonly logger = new Logger(PostsService.name);
+
   constructor(
     //* Repositories
     @InjectRepository(Post) private readonly postRepo: Repository<Post>,
@@ -45,6 +59,7 @@ export class PostsService {
     private readonly hashTagService: HashtagService,
     private readonly mentionService: MentionService,
     private readonly notificationService: NotificationsService,
+    private readonly redisService: RedisService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
   ) {}
 
@@ -189,59 +204,53 @@ export class PostsService {
     ip?: string,
     userAgent?: string,
   ) {
-    const cachedKey = `post:${postId}:viewer:${viewerId}`;
-    //TODO 0.Try cache first
-    const cachedPost = await this.cacheManager.get(cachedKey);
-    if (cachedPost) {
-      this.auditService
-        .createLog({
-          action: AuditAction.POST_VIEWED,
-          resource: AuditResource.POST,
-          userId: viewerId,
-          ip,
-          userAgent,
-          metadata: { postId, source: 'cache' },
-        })
-        .catch(() => {});
+    //* Cache holds only viewer-independent content — viewer status (like/bookmark/etc.) is
+    //* always computed live so an edit invalidates with a single key, no per-viewer guesswork.
+    const cachedKey = `post:${postId}`;
+    let post =
+      await this.cacheManager.get<
+        Awaited<ReturnType<PostsService['getPostWithRelations']>>
+      >(cachedKey);
+    let fromCache = true;
 
-      this.incrementViewCount(postId).catch(() => {});
-      return cachedPost;
+    if (!post) {
+      fromCache = false;
+      post = await this.getPostWithRelations(postId);
+      if (!post) throw new NotFoundException('Post not found');
     }
 
-    //* 1. Find post with relations
-    const post = await this.getPostWithRelations(postId);
-    if (!post) throw new NotFoundException('Post not found');
-
-    //* 2. Validate post visibility
+    //* Validate post visibility
     const canView = await this.validatePostVisibility(post, viewerId);
     if (!canView) throw new ForbiddenException('You cannot view this post');
 
-    //* 3. Increment view count (fire and forget)
-    this.incrementViewCount(postId).catch(console.error);
+    //* Buffer the view (skips self-views internally) instead of a per-request DB write
+    this.bufferViewIncrement(postId, viewerId, post.authorId);
 
-    //* 4. Audit log view
+    //* Audit log view
     await this.auditService.createLog({
       action: AuditAction.POST_VIEWED,
       resource: AuditResource.POST,
       userId: viewerId,
       ip,
       userAgent,
-      metadata: { postId },
+      metadata: { postId, source: fromCache ? 'cache' : 'db' },
     });
+
+    if (!fromCache) {
+      await this.cacheManager.set(cachedKey, post, 60_000);
+    }
+
     const postStatus = await this.postStatusService.getPostStatus(
       postId,
-      viewerId!,
+      viewerId,
       post.authorId,
     );
-    const transformedPost = {
+    return {
       ...plainToInstance(PostResponseDto, post, {
         excludeExtraneousValues: true,
       }),
       ...postStatus,
     };
-    //* 5.Cache the post then return
-    await this.cacheManager.set(cachedKey, transformedPost, 60_000);
-    return transformedPost;
   }
 
   //TODO ==================== UPDATE POST ====================
@@ -259,70 +268,107 @@ export class PostsService {
     await queryRunner.startTransaction();
 
     let verifiedMedia: MediaMeta[] = [];
+    let finalMediaCount = post.mediaCount;
 
     try {
-      //* 2. Handle media updates if new media provided
-      let mediaUpdates: Media[] = [];
-      if (udto.media && udto.media.length > 0) {
-        const editSpecByPublicId = new Map(
-          udto.media.map((m) => [m.publicId, m.editSpec ?? null]),
-        );
+      //* 2. Diff media: only touch what actually changed (POST-2 — no delete-all-on-any-edit)
+      if (udto.keepMediaIds || udto.addMedia) {
+        const existingMedia = await this.mediaRepo.find({
+          where: { post: { id: postId } },
+        });
+        const keepMediaIds =
+          udto.keepMediaIds ?? existingMedia.map((m) => m.id);
+        const existingIds = new Set(existingMedia.map((m) => m.id));
 
-        //* Verify direct-uploaded media against Cloudinary first — don't delete the
-        //* existing media until we know the replacement is legitimate.
-        verifiedMedia = await this.cloudinary.verifyMediaBatch(
-          udto.media.map((m) => m.publicId),
-          `echo/posts/${userId}`,
-        );
+        //* Crash-early: reject a keepMediaIds entry that doesn't belong to this post rather
+        //* than silently dropping it.
+        for (const id of keepMediaIds) {
+          if (!existingIds.has(id)) {
+            throw new BadRequestException(
+              `Media ${id} is not attached to this post`,
+            );
+          }
+        }
 
-        //* Delete existing media
-        await this.deletePostMedia(postId);
-
-        const uploadedMedia = verifiedMedia.map((media) =>
-          this.mediaRepo.create({
-            mediaUrl: media.url,
-            publicId: media.publicId,
-            resourceType: media.resourceType,
-            width: media.width ?? null,
-            height: media.height ?? null,
-            durationMs: media.duration
-              ? Math.round(media.duration * 1000)
-              : null,
-            bytes: media.bytes ?? null,
-            format: media.format ?? null,
-            editSpec: editSpecByPublicId.get(media.publicId) ?? null,
-            post: { id: postId },
-          }),
+        const toDelete = existingMedia.filter(
+          (m) => !keepMediaIds.includes(m.id),
         );
-        mediaUpdates = await queryRunner.manager.save(Media, uploadedMedia);
+        if (toDelete.length > 0) {
+          await Promise.allSettled(
+            toDelete.map((m) =>
+              this.cloudinary.deleteFile(m.publicId, m.resourceType),
+            ),
+          );
+          await queryRunner.manager.delete(
+            Media,
+            toDelete.map((m) => m.id),
+          );
+        }
+
+        let created: Media[] = [];
+        if (udto.addMedia && udto.addMedia.length > 0) {
+          const editSpecByPublicId = new Map(
+            udto.addMedia.map((m) => [m.publicId, m.editSpec ?? null]),
+          );
+          verifiedMedia = await this.cloudinary.verifyMediaBatch(
+            udto.addMedia.map((m) => m.publicId),
+            `echo/posts/${userId}`,
+          );
+          const newMedia = verifiedMedia.map((media) =>
+            this.mediaRepo.create({
+              mediaUrl: media.url,
+              publicId: media.publicId,
+              resourceType: media.resourceType,
+              width: media.width ?? null,
+              height: media.height ?? null,
+              durationMs: media.duration
+                ? Math.round(media.duration * 1000)
+                : null,
+              bytes: media.bytes ?? null,
+              format: media.format ?? null,
+              editSpec: editSpecByPublicId.get(media.publicId) ?? null,
+              post: { id: postId },
+            }),
+          );
+          created = await queryRunner.manager.save(Media, newMedia);
+        }
+
+        finalMediaCount = keepMediaIds.length + created.length;
       }
 
-      //* 3. Update post fields
-      await queryRunner.manager.update(Post, postId, {
-        content: udto.content ?? post.content,
-        visibility: udto.visibility ?? post.visibility,
-        mediaCount: udto.media ? mediaUpdates.length : post.mediaCount,
-        isSensitive: udto.isSensitive ?? post.isSensitive,
-      });
+      //* 3. Update post fields via save() (not update()) so the @VersionColumn optimistic
+      //*    lock actually fires on a stale concurrent edit.
+      post.content = udto.content ?? post.content;
+      post.visibility = udto.visibility ?? post.visibility;
+      post.isSensitive = udto.isSensitive ?? post.isSensitive;
+      post.mediaCount = finalMediaCount;
+      await queryRunner.manager.save(Post, post);
 
-      //* 3.1. Extract new hashtags and mentions if content changed
+      //* 3.1. Re-extract hashtags and mentions if content changed
       if (udto.content) {
+        await this.hashTagService.deletePostHashtags(postId, queryRunner);
+        await this.mentionService.deletePostMentions(postId, queryRunner);
+
         const newHashtags = this.hashTagService.extractHashtags(udto.content);
         const newMentions = this.mentionService.extractMentions(udto.content);
 
-        //* 3.2. Update hashtags (delete old, create new)
         if (newHashtags.length > 0) {
           await this.hashTagService.createHashtags(newHashtags, postId);
         }
-
-        //* 3.3. Update mentions (delete old, create new)
         if (newMentions.length > 0) {
           await this.mentionService.createMentions(newMentions, postId, userId);
         }
       }
       await queryRunner.commitTransaction();
 
-      //* 4. Audit log
+      //* 4. Invalidate the response cache — true invalidation now that content lives
+      //*    under a viewer-independent key.
+      await this.cacheManager.del(`post:${postId}`);
+      await this.cacheManager.del(
+        `userposts:${post.author.username}:viewer:${userId}`,
+      );
+
+      //* 5. Audit log
       await this.auditService.createLog({
         action: AuditAction.POST_UPDATED,
         resource: AuditResource.POST,
@@ -356,6 +402,11 @@ export class PostsService {
           ),
         );
       }
+      if (error instanceof OptimisticLockVersionMismatchError) {
+        throw new ConflictException(
+          'This post was changed by another request — refetch and retry',
+        );
+      }
       throw error;
     } finally {
       await queryRunner.release();
@@ -381,6 +432,7 @@ export class PostsService {
     //* 3. editSpec is already schema-validated at the DTO boundary (bounded
     //*    numbers + closed filter enum) — safe to persist directly.
     await this.mediaRepo.update(mediaId, { editSpec });
+    await this.cacheManager.del(`post:${postId}`);
 
     const updated = await this.mediaRepo.findOneBy({ id: mediaId });
     return plainToInstance(MediaResponseDto, updated, {
@@ -422,7 +474,13 @@ export class PostsService {
       await queryRunner.manager.softDelete(Post, postId);
       await queryRunner.commitTransaction();
 
-      //* 4. Audit log
+      //* 4. Invalidate the response cache
+      await this.cacheManager.del(`post:${postId}`);
+      await this.cacheManager.del(
+        `userposts:${post.author.username}:viewer:${userId}`,
+      );
+
+      //* 5. Audit log
       await this.auditService.createLog({
         action: AuditAction.POST_DELETED,
         resource: AuditResource.POST,
@@ -444,15 +502,17 @@ export class PostsService {
   //TODO ==================== GET USER POSTS ====================
   async getUserPosts(
     username: string,
-    page: number = 1,
+    cursor: string | undefined,
     limit: number = 20,
     viewerId?: string,
     ip?: string,
     userAgent?: string,
-  ) {
+  ): Promise<CursorPage<PostResponseDto>> {
     //* 1. Find user
     const user = await this.userRepo.findOne({ where: { username } });
     if (!user) throw new NotFoundException('User not found');
+
+    const decodedCursor = decodeRequestCursor<Cursor>(cursor);
 
     //* 2. Build query based on visibility
     const query = this.postRepo
@@ -460,10 +520,7 @@ export class PostsService {
       .leftJoinAndSelect('post.author', 'author')
       .leftJoinAndSelect('post.media', 'media')
       .where('post.authorId = :userId', { userId: user.id })
-      .andWhere('post.deletedAt IS NULL')
-      .orderBy('post.createdAt', 'DESC')
-      .skip((page - 1) * limit)
-      .take(limit);
+      .andWhere('post.deletedAt IS NULL');
 
     //* 3. Apply privacy filters
     if (viewerId !== user.id) {
@@ -476,45 +533,46 @@ export class PostsService {
       );
     }
 
-    const [posts, total] = await query.getManyAndCount();
+    applyCreatedAtCursor(query, 'post', decodedCursor, limit);
+    const posts = await query.getMany();
 
-    //* 4. Get post status for all posts
+    //* 4. Get post status for all posts (bulk — no per-post query)
     const postsInfo = posts.map((post) => ({
       postId: post.id,
       authorId: post.authorId,
     }));
-    postsInfo.map(async (info) => await this.incrementViewCount(info.postId));
+    for (const info of postsInfo) {
+      this.bufferViewIncrement(info.postId, viewerId, info.authorId);
+    }
     const statusMap = await this.postStatusService.getPostsStatus(
       postsInfo,
-      viewerId!,
+      viewerId,
     );
     //* 5.Map posts with their status
     const postsWithStatus = posts.map((post) => ({
       ...post,
-      ...(statusMap[post.id] || {
-        hasLiked: false,
-        hasBookmarked: false,
-        hasReposted: false,
-        hasReplied: false,
-        isFollowingAuthor: false,
-      }),
+      ...statusMap[post.id],
     }));
-    const result = {
-      posts: plainToInstance(PostResponseDto, postsWithStatus, {
-        excludeExtraneousValues: true,
-      }),
-      pagination: buildPageMeta({ page, limit, total }),
-    };
-    //* 7. Audit log
+
+    //* 6. Audit log
     await this.auditService.createLog({
       action: AuditAction.POST_VIEWED,
       resource: AuditResource.POST,
       userId: viewerId,
       ip,
       userAgent,
-      metadata: { targetUsername: username, page, limit },
+      metadata: { targetUsername: username, cursor, limit },
     });
-    return result;
+
+    return buildCursorPage(
+      postsWithStatus,
+      limit,
+      (post) =>
+        plainToInstance(PostResponseDto, post, {
+          excludeExtraneousValues: true,
+        }),
+      (post) => ({ createdAt: post.createdAt.toISOString(), id: post.id }),
+    );
   }
 
   //? ==================== UTILITY METHODS ====================
@@ -528,13 +586,20 @@ export class PostsService {
     });
   }
 
-  //* Increment view count (non-blocking)
-  private async incrementViewCount(postId: string) {
-    try {
-      await this.postRepo.increment({ id: postId }, 'viewCount', 1);
-    } catch (error) {
-      console.log(error);
-    }
+  //* Buffer a view impression in Redis (flushed to Postgres in bulk by FlushViewCountsTask).
+  //* Never counts the author viewing their own post/list.
+  private bufferViewIncrement(
+    postId: string,
+    viewerId: string | undefined,
+    authorId: string,
+  ): void {
+    if (viewerId && viewerId === authorId) return;
+    this.redisService
+      .incrby(`viewbuf:${postId}`, 1)
+      .then(() => this.redisService.sadd('viewbuf:dirty', postId))
+      .catch((error) =>
+        this.logger.warn(`Failed to buffer view for post ${postId}`, error),
+      );
   }
 
   //* Validate post visibility
@@ -556,37 +621,15 @@ export class PostsService {
     return false;
   }
 
-  //* Delete all media for a post
-  private async deletePostMedia(postId: string) {
-    const media = await this.mediaRepo.find({
-      where: { post: { id: postId } },
-    });
-    if (media.length > 0) {
-      //? Delete from Cloudinary
-      await Promise.allSettled(
-        media.map((m) =>
-          this.cloudinary.deleteFile(m.publicId, m.resourceType),
-        ),
-      );
-      //? Delete from database
-      await this.mediaRepo.delete({ post: { id: postId } });
-    }
-  }
-
   //* Check post permissions for update/delete
   private async checkPostPermissions(postId: string, userId: string) {
-    try {
-      const post = await this.postRepo.findOne({
-        where: { id: postId },
-        relations: ['author'],
-      });
-      if (!post) throw new NotFoundException('Post not found');
-      if (post.author.id !== userId)
-        throw new ForbiddenException('Not your post');
-      return post;
-    } catch (error) {
-      console.log(error);
-      throw error;
-    }
+    const post = await this.postRepo.findOne({
+      where: { id: postId },
+      relations: ['author'],
+    });
+    if (!post) throw new NotFoundException('Post not found');
+    if (post.author.id !== userId)
+      throw new ForbiddenException('Not your post');
+    return post;
   }
 }

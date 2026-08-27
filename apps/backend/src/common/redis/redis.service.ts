@@ -49,4 +49,8 @@ export class RedisService {
   scard(key: string): Promise<number> {
     return this.client.scard(key);
   }
+
+  incrby(key: string, amount: number): Promise<number> {
+    return this.client.incrby(key, amount);
+  }
 }

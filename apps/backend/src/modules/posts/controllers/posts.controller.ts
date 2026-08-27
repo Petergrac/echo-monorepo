@@ -30,6 +30,7 @@ import { FeedService } from '../services/feed.service';
 import { Throttle } from '@nestjs/throttler';
 import { PostResponseDto } from '../dto/post-response.dto';
 import { ApiPaginatedResponse } from '../../../common/decorators/api-paginated-response.decorator';
+import { CursorPaginationDto } from '../../../common/pagination/cursor-pagination.dto';
 
 @ApiTags('Posts')
 @Controller('posts')
@@ -226,11 +227,10 @@ export class PostsController {
     example: 'john_doe',
   })
   @ApiQuery({
-    name: 'page',
+    name: 'cursor',
     required: false,
-    type: Number,
-    description: 'Page number (default: 1)',
-    example: 1,
+    type: String,
+    description: "Opaque cursor from a previous page's nextCursor",
   })
   @ApiQuery({
     name: 'limit',
@@ -243,16 +243,15 @@ export class PostsController {
   async getUsersPost(
     @Param('username') username: string,
     @Req() req: Request,
-    @Query('page') page: number,
-    @Query('limit') limit: number,
+    @Query() query: CursorPaginationDto,
   ) {
     const userId = (req.user as { userId: string }).userId;
     const ip = req.ip;
     const userAgent = req.get('user-agent');
     return await this.postsService.getUserPosts(
       username,
-      page,
-      limit,
+      query.cursor,
+      query.limit,
       userId,
       ip,
       userAgent,
@@ -274,11 +273,10 @@ export class PostsController {
     description: 'Too many requests',
   })
   @ApiQuery({
-    name: 'page',
+    name: 'cursor',
     required: false,
-    type: Number,
-    description: 'Page number (default: 1)',
-    example: 1,
+    type: String,
+    description: "Opaque cursor from a previous page's nextCursor",
   })
   @ApiQuery({
     name: 'limit',
@@ -291,11 +289,14 @@ export class PostsController {
   @Get('feed/for-you')
   async getAlgorithmicFeed(
     @Req() req: Request,
-    @Query('page') page: number = 1,
-    @Query('limit') limit: number = 20,
+    @Query() query: CursorPaginationDto,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    return await this.feedService.getAlgorithmicFeed(userId, page, limit);
+    return await this.feedService.getAlgorithmicFeed(
+      userId,
+      query.cursor,
+      query.limit,
+    );
   }
 
   @ApiOperation({
@@ -313,11 +314,10 @@ export class PostsController {
     description: 'Too many requests',
   })
   @ApiQuery({
-    name: 'page',
+    name: 'cursor',
     required: false,
-    type: Number,
-    description: 'Page number (default: 1)',
-    example: 1,
+    type: String,
+    description: "Opaque cursor (score, id) from a previous page's nextCursor",
   })
   @ApiQuery({
     name: 'limit',
@@ -337,15 +337,14 @@ export class PostsController {
   @Get('feed/trending')
   async getTrendingFeed(
     @Req() req: Request,
-    @Query('page') page: number = 1,
-    @Query('limit') limit: number = 20,
+    @Query() query: CursorPaginationDto,
     @Query('timeframe') timeframe: 'day' | 'week' = 'week',
   ) {
     const userId = (req.user as { userId: string }).userId;
     return await this.feedService.getTrendingFeed(
-      page,
       userId,
-      limit,
+      query.cursor,
+      query.limit,
       timeframe,
     );
   }
@@ -365,11 +364,10 @@ export class PostsController {
     description: 'Too many requests',
   })
   @ApiQuery({
-    name: 'page',
+    name: 'cursor',
     required: false,
-    type: Number,
-    description: 'Page number (default: 1)',
-    example: 1,
+    type: String,
+    description: "Opaque cursor from a previous page's nextCursor",
   })
   @ApiQuery({
     name: 'limit',
@@ -382,11 +380,14 @@ export class PostsController {
   @Get('feed/discover')
   async getDiscoverFeed(
     @Req() req: Request,
-    @Query('page') page: number = 1,
-    @Query('limit') limit: number = 20,
+    @Query() query: CursorPaginationDto,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    return await this.feedService.getDiscoverFeed(userId, page, limit);
+    return await this.feedService.getDiscoverFeed(
+      userId,
+      query.cursor,
+      query.limit,
+    );
   }
 
   @ApiOperation({
@@ -403,11 +404,10 @@ export class PostsController {
     description: 'Too many requests',
   })
   @ApiQuery({
-    name: 'page',
+    name: 'cursor',
     required: false,
-    type: Number,
-    description: 'Page number (default: 1)',
-    example: 1,
+    type: String,
+    description: "Opaque cursor from a previous page's nextCursor",
   })
   @ApiQuery({
     name: 'limit',
@@ -420,10 +420,13 @@ export class PostsController {
   @Get('feed/following')
   async getFollowingFeed(
     @Req() req: Request,
-    @Query('page') page: number = 1,
-    @Query('limit') limit: number = 20,
+    @Query() query: CursorPaginationDto,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    return await this.feedService.getFollowingFeed(userId, page, limit);
+    return await this.feedService.getFollowingFeed(
+      userId,
+      query.cursor,
+      query.limit,
+    );
   }
 }

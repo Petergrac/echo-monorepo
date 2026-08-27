@@ -108,6 +108,7 @@ export const useMessages = (conversationId: string, limit = 50) => {
     {
       enabled: !!conversationId,
     },
+    "cursor",
   );
 };
 

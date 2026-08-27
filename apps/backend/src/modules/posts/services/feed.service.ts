@@ -1,14 +1,22 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, Repository } from 'typeorm';
+import { Brackets, In, Repository } from 'typeorm';
 import { Post, PostVisibility } from '../entities/post.entity';
 import { User } from '../../auth/entities/user.entity';
 import { plainToInstance } from 'class-transformer';
 import { PostResponseDto } from '../dto/post-response.dto';
 import { PostStatusService } from './post-status.service';
 import { Follow } from '../../users/follow/entities/follow.entity';
-import { buildPageMeta } from '../../../common/pagination/build-page-meta';
+import { RedisService } from '../../../common/redis/redis.service';
+import type { Cursor, CursorPage, ScoreCursor } from '@echo/shared';
+import { encodeCursor } from '@echo/shared';
+import {
+  applyCreatedAtCursor,
+  applyScoreCursor,
+  buildCursorPage,
+  decodeRequestCursor,
+} from '../../../common/pagination/apply-cursor';
 
 interface PostScore {
   post: Post;
@@ -21,6 +29,15 @@ interface PostScore {
   };
 }
 
+//* Trending's SQL-computed decaying-engagement score, shared by the ORDER BY and the cursor
+//* predicate so both apply the exact same expression.
+const TRENDING_SCORE_EXPR =
+  '(post.likeCount + post.replyCount * 2 + post.repostCount * 1.5) / ' +
+  '(EXTRACT(EPOCH FROM (NOW() - post.createdAt)) / 3600 + 2)';
+
+const ALGO_FEED_CANDIDATE_CAP = 200;
+const ALGO_FEED_CACHE_TTL_SECONDS = 60;
+
 @Injectable()
 export class FeedService {
   private readonly logger = new Logger(FeedService.name);
@@ -30,385 +47,326 @@ export class FeedService {
     @InjectRepository(User) private readonly userRepo: Repository<User>,
     @InjectRepository(Follow) private readonly followRepo: Repository<Follow>,
     private readonly postStatusService: PostStatusService,
+    private readonly redisService: RedisService,
   ) {}
 
   //todo ==================== ALGORITHMIC FEED (FOR YOU) ====================
+  //* Bounded candidate window (FEED-1): score at most ALGO_FEED_CANDIDATE_CAP candidates once
+  //* per cache window, cache the *ranked id list* (not full posts) in Redis, and keyset over
+  //* that cached list on subsequent pages/requests — not fetch-all-then-score-all-then-slice
+  //* on every page.
   async getAlgorithmicFeed(
     userId: string,
-    page: number = 1,
+    cursor?: string,
     limit: number = 20,
-  ) {
+  ): Promise<CursorPage<PostResponseDto>> {
+    const decodedCursor = decodeRequestCursor<{ index: number }>(cursor);
+    const startIndex = decodedCursor?.index ?? 0;
+
+    let rankedIds = await this.getCachedRankedFeedIds(userId);
+    if (!rankedIds) {
+      rankedIds = await this.buildRankedAlgorithmicFeed(userId);
+      await this.redisService.set(
+        `algofeed:${userId}`,
+        JSON.stringify(rankedIds),
+        ALGO_FEED_CACHE_TTL_SECONDS,
+      );
+    }
+
+    const pageIds = rankedIds.slice(startIndex, startIndex + limit);
+    const hasMore = startIndex + limit < rankedIds.length;
+
+    if (pageIds.length === 0) {
+      return { items: [], nextCursor: null, hasMore: false };
+    }
+
+    const posts = await this.postRepo.find({
+      where: { id: In(pageIds) },
+      relations: ['author', 'media'],
+    });
+    const postsById = new Map(posts.map((p) => [p.id, p]));
+    const orderedPosts = pageIds
+      .map((id) => postsById.get(id))
+      .filter((p): p is Post => !!p);
+
+    const postInfo = orderedPosts.map((post) => ({
+      postId: post.id,
+      authorId: post.authorId,
+    }));
+    for (const info of postInfo) {
+      this.bufferViewIncrement(info.postId, userId, info.authorId);
+    }
+    const statusMap = await this.postStatusService.getPostsStatus(
+      postInfo,
+      userId,
+    );
+
+    const items = orderedPosts.map((post) => ({
+      ...plainToInstance(PostResponseDto, post, {
+        excludeExtraneousValues: true,
+        exposeUnsetFields: false,
+      }),
+      ...statusMap[post.id],
+    }));
+
+    return {
+      items,
+      nextCursor: hasMore ? encodeCursor({ index: startIndex + limit }) : null,
+      hasMore,
+    };
+  }
+
+  private async getCachedRankedFeedIds(
+    userId: string,
+  ): Promise<string[] | null> {
+    const cached = await this.redisService.get(`algofeed:${userId}`);
+    if (!cached) return null;
     try {
-      //* 1. Get posts from multiple sources
-      const [followedPosts, trendingPosts, discoverPosts, closeNetworkPosts] =
-        await Promise.all([
-          this.getFollowedPostsForAlgorithm(userId, limit * 2),
-          this.getTrendingPostsForAlgorithm(userId, limit * 1),
-          this.getDiscoverPostsForAlgorithm(userId, limit * 1),
-          this.getCloseNetworkPosts(userId, limit * 1),
-        ]);
-      //* 2. Combine and deduplicate
-      const allPosts = this.combineAndDeduplicatePosts(
-        followedPosts,
-        trendingPosts,
-        discoverPosts,
-        closeNetworkPosts,
-      );
-      //* 3. Score each post
-      const scoredPosts = await Promise.all(
-        allPosts.map((post) => this.calculateEnhancedPostScore(post, userId)),
-      );
-
-      //* 4. Sort by score and paginate
-      const sortedPosts = scoredPosts
-        .sort((a, b) => b.score - a.score)
-        .slice((page - 1) * limit, page * limit)
-        .map((item) => ({
-          post: item.post,
-          score: item.score,
-          scoreFactors: item.factors,
-        }));
-      //* 5. Increment view counts
-      const postInfo = sortedPosts.map((item) => ({
-        postId: item.post.id,
-        authorId: item.post.authorId,
-      }));
-      await Promise.allSettled(
-        postInfo.map((info) => this.incrementViewCount(info.postId)),
-      );
-
-      //* 6. Get post status
-      const statusMap = await this.postStatusService.getPostsStatus(
-        postInfo,
-        userId,
-      );
-
-      //* 7. Merge posts with their status
-      const postsWithStatus = sortedPosts.map((item) => {
-        const status = statusMap[item.post.id] || {
-          hasLiked: false,
-          hasBookmarked: false,
-          hasReposted: false,
-          hasReplied: false,
-          isFollowingAuthor: false,
-        };
-
-        return {
-          ...plainToInstance(PostResponseDto, item.post, {
-            excludeExtraneousValues: true,
-            exposeUnsetFields: false,
-          }),
-          ...status,
-        };
-      });
-
-      return {
-        posts: postsWithStatus,
-        pagination: buildPageMeta({ page, limit, total: allPosts.length }),
-      };
-    } catch (error) {
-      console.error('Error in getAlgorithmicFeed:', error);
-      throw error;
+      return JSON.parse(cached) as string[];
+    } catch {
+      return null;
     }
   }
 
+  //* Cache-miss path: bound the candidate pools, score once (batched — no N+1), sort, and
+  //* return the ranked id list to be cached by the caller.
+  private async buildRankedAlgorithmicFeed(userId: string): Promise<string[]> {
+    const perSourceCap = Math.ceil(ALGO_FEED_CANDIDATE_CAP / 4);
+    const [followedPosts, trendingPosts, discoverPosts, closeNetworkPosts] =
+      await Promise.all([
+        this.getFollowedPostsForAlgorithm(userId, perSourceCap * 2),
+        this.getTrendingPostsForAlgorithm(userId, perSourceCap),
+        this.getDiscoverPostsForAlgorithm(userId, perSourceCap),
+        this.getCloseNetworkPosts(userId, perSourceCap),
+      ]);
+
+    const allPosts = this.combineAndDeduplicatePosts(
+      followedPosts,
+      trendingPosts,
+      discoverPosts,
+      closeNetworkPosts,
+    ).slice(0, ALGO_FEED_CANDIDATE_CAP);
+
+    const relationship = await this.batchRelationshipScores(allPosts, userId);
+    const scoredPosts = allPosts.map((post) =>
+      this.calculateEnhancedPostScore(post, userId, relationship),
+    );
+
+    return scoredPosts
+      .sort((a, b) => b.score - a.score)
+      .map((item) => item.post.id);
+  }
+
   //todo ==================== TRENDING FEED ====================
+  //* Score computed and ordered by in SQL over a bounded recent window (FEED-3/FEED-4) —
+  //* not fetched-by-recency-then-rescored-in-JS. Paginated with a cursor on (score, id)
+  //* rather than (createdAt, id): trending's order is a decaying score, not creation time,
+  //* so a recency cursor wouldn't track the actual ordering. Documented deviation from the
+  //* phase doc's literal "(createdAt, id)" wording — approved for this endpoint.
   async getTrendingFeed(
-    page: number = 1,
     userId: string,
+    cursor?: string,
     limit: number = 20,
     timeframe: 'day' | 'week' = 'week',
-  ) {
+  ): Promise<CursorPage<PostResponseDto>> {
     const timeWindow = new Date();
     timeWindow.setHours(
       timeWindow.getHours() - (timeframe === 'day' ? 24 : 168),
     );
+    const decodedCursor = decodeRequestCursor<ScoreCursor>(cursor);
 
-    try {
-      // Simple query without complex expressions
-      const posts = await this.postRepo
-        .createQueryBuilder('post')
-        .leftJoinAndSelect('post.author', 'author')
-        .leftJoinAndSelect('post.media', 'media')
-        .where('post.createdAt > :timeWindow', { timeWindow })
-        .andWhere('post.visibility = :visibility', { visibility: 'public' })
-        .andWhere('post.deletedAt IS NULL')
-        .orderBy('post.createdAt', 'DESC')
-        .offset((page - 1) * limit)
-        .limit(limit)
-        .getMany();
+    const qb = this.postRepo
+      .createQueryBuilder('post')
+      .leftJoinAndSelect('post.author', 'author')
+      .leftJoinAndSelect('post.media', 'media')
+      .addSelect(TRENDING_SCORE_EXPR, 'score')
+      .where('post.createdAt > :timeWindow', { timeWindow })
+      .andWhere('post.visibility = :visibility', { visibility: 'public' })
+      .andWhere('post.deletedAt IS NULL');
 
-      //* Calculate scores in JavaScript
-      const postsWithScore = posts.map((post) => {
-        const postAge = Date.now() - post.createdAt.getTime();
-        const hours = postAge / (1000 * 60 * 60);
+    applyScoreCursor(qb, TRENDING_SCORE_EXPR, 'post.id', decodedCursor, limit);
+    qb.orderBy('score', 'DESC').addOrderBy('post.id', 'DESC');
 
-        //* Simple trending score
-        const engagement =
-          post.likeCount + post.replyCount * 2 + post.repostCount * 1.5;
-        const score = engagement / (hours + 2);
+    const { entities, raw } = await qb.getRawAndEntities();
+    const scoreById = new Map<string, number>(
+      raw.map((r: { post_id: string; score: string }) => [
+        r.post_id,
+        Number(r.score),
+      ]),
+    );
 
-        return { post, score };
-      });
-
-      //* Sort by score
-      const sortedPosts = postsWithScore
-        .sort((a, b) => b.score - a.score)
-        .map((item) => item.post);
-
-      //* Get post status
-      const postInfo = sortedPosts.map((post) => ({
-        postId: post.id,
-        authorId: post.authorId,
-      }));
-      await Promise.allSettled(
-        postInfo.map((info) => this.incrementViewCount(info.postId)),
-      );
-      const statusMap = await this.postStatusService.getPostsStatus(
-        postInfo,
-        userId,
-      );
-
-      //* Merge posts with their status
-      const postsWithStatus = sortedPosts.map((post) => {
-        const status = statusMap[post.id] || {
-          hasLiked: false,
-          hasBookmarked: false,
-          hasReposted: false,
-          hasReplied: false,
-          isFollowingAuthor: false,
-        };
-
-        return {
-          ...plainToInstance(PostResponseDto, post, {
-            excludeExtraneousValues: true,
-            exposeUnsetFields: false,
-          }),
-          ...status,
-        };
-      });
-
-      return {
-        posts: postsWithStatus,
-        // No COUNT query here (offset/limit fetch only) — hasNextPage/totalPages are a
-        // best-effort estimate from whether this page came back full, not a real total.
-        pagination: {
-          currentPage: page,
-          totalPages: page,
-          totalItems: sortedPosts.length,
-          hasNextPage: false,
-          hasPrevPage: page > 1,
-          limit,
-        },
-      };
-    } catch (error) {
-      console.error('Error in getTrendingFeed:', error);
-      throw error;
+    const postInfo = entities.map((post) => ({
+      postId: post.id,
+      authorId: post.authorId,
+    }));
+    for (const info of postInfo) {
+      this.bufferViewIncrement(info.postId, userId, info.authorId);
     }
+    const statusMap = await this.postStatusService.getPostsStatus(
+      postInfo,
+      userId,
+    );
+
+    const rows = entities.map((post) => ({
+      post,
+      score: scoreById.get(post.id) ?? 0,
+    }));
+
+    return buildCursorPage(
+      rows,
+      limit,
+      (row) => ({
+        ...plainToInstance(PostResponseDto, row.post, {
+          excludeExtraneousValues: true,
+          exposeUnsetFields: false,
+        }),
+        ...statusMap[row.post.id],
+      }),
+      (row) => ({ score: row.score, id: row.post.id }),
+    );
   }
 
   //todo ==================== DISCOVER FEED ====================
-  async getDiscoverFeed(userId: string, page: number = 1, limit: number = 20) {
-    try {
-      const posts = await this.postRepo
-        .createQueryBuilder('post')
-        .leftJoinAndSelect('post.author', 'author')
-        .leftJoinAndSelect('post.media', 'media')
-        .where('post.authorId != :userId', { userId })
-        .andWhere('post.visibility = :visibility', { visibility: 'public' })
-        .andWhere('post.deletedAt IS NULL')
-        .andWhere(
-          `post.authorId NOT IN (
-            SELECT following_id FROM follows
-            WHERE follower_id = :userId AND deleted_at IS NULL
-          )`,
-          { userId },
-        )
-        .orderBy('post.createdAt', 'DESC')
-        .offset((page - 1) * limit)
-        .limit(limit)
-        .getMany();
+  async getDiscoverFeed(
+    userId: string,
+    cursor?: string,
+    limit: number = 20,
+  ): Promise<CursorPage<PostResponseDto>> {
+    const decodedCursor = decodeRequestCursor<Cursor>(cursor);
 
-      const postInfo = posts.map((post) => ({
-        postId: post.id,
-        authorId: post.authorId,
-      }));
-      await Promise.allSettled(
-        postInfo.map((info) => this.incrementViewCount(info.postId)),
-      );
-      const statusMap = await this.postStatusService.getPostsStatus(
-        postInfo,
-        userId,
+    const qb = this.postRepo
+      .createQueryBuilder('post')
+      .leftJoinAndSelect('post.author', 'author')
+      .leftJoinAndSelect('post.media', 'media')
+      .where('post.authorId != :userId', { userId })
+      .andWhere('post.visibility = :visibility', { visibility: 'public' })
+      .andWhere('post.deletedAt IS NULL')
+      .andWhere(
+        `post.authorId NOT IN (
+          SELECT following_id FROM follows
+          WHERE follower_id = :userId AND deleted_at IS NULL
+        )`,
+        { userId },
       );
 
-      const postsWithStatus = posts.map((post) => {
-        const status = statusMap[post.id] || {
-          hasLiked: false,
-          hasBookmarked: false,
-          hasReposted: false,
-          hasReplied: false,
-          isFollowingAuthor: false,
-        };
+    applyCreatedAtCursor(qb, 'post', decodedCursor, limit);
+    const posts = await qb.getMany();
 
-        return {
-          ...plainToInstance(PostResponseDto, post, {
-            excludeExtraneousValues: true,
-            exposeUnsetFields: false,
-          }),
-          ...status,
-        };
-      });
-
-      return {
-        posts: postsWithStatus,
-        // No COUNT query here (offset/limit fetch only) — hasNextPage is inferred from
-        // whether this page came back full, not a real total.
-        pagination: {
-          currentPage: page,
-          totalPages: posts.length === limit ? page + 1 : page,
-          totalItems: posts.length,
-          hasNextPage: posts.length === limit,
-          hasPrevPage: page > 1,
-          limit,
-        },
-      };
-    } catch (error) {
-      console.error('Error in getDiscoverFeed:', error.message);
-      throw error;
-    }
+    return this.toStatusedCursorPage(posts, userId, limit);
   }
 
   //todo ==================== FOLLOWING FEED ====================
-  async getFollowingFeed(userId: string, page: number = 1, limit: number = 20) {
-    try {
-      const followingIds = await this.getFollowingIds(userId);
+  async getFollowingFeed(
+    userId: string,
+    cursor?: string,
+    limit: number = 20,
+  ): Promise<CursorPage<PostResponseDto>> {
+    const decodedCursor = decodeRequestCursor<Cursor>(cursor);
+    const followingIds = await this.getFollowingIds(userId);
 
-      if (followingIds.length === 0) {
-        // Return user's own posts
-        const ownPosts = await this.postRepo
-          .createQueryBuilder('post')
-          .leftJoinAndSelect('post.author', 'author')
-          .leftJoinAndSelect('post.media', 'media')
-          .where('post.authorId = :userId', { userId })
-          .andWhere('post.deletedAt IS NULL')
-          .andWhere('post.visibility IN (:...visibilities)', {
-            visibilities: [PostVisibility.PUBLIC, PostVisibility.FOLLOWERS],
-          })
-          .orderBy('post.createdAt', 'DESC')
-          .offset((page - 1) * limit)
-          .limit(limit)
-          .getMany();
+    const qb = this.postRepo
+      .createQueryBuilder('post')
+      .leftJoinAndSelect('post.author', 'author')
+      .leftJoinAndSelect('post.media', 'media')
+      .andWhere('post.deletedAt IS NULL');
 
-        // Process posts
-        const postInfo = ownPosts.map((post) => ({
-          postId: post.id,
-          authorId: post.authorId,
-        }));
-        await Promise.allSettled(
-          postInfo.map((info) => this.incrementViewCount(info.postId)),
-        );
-        const statusMap = await this.postStatusService.getPostsStatus(
-          postInfo,
-          userId,
-        );
-
-        const postsWithStatus = ownPosts.map((post) => {
-          const status = statusMap[post.id] || {
-            hasLiked: false,
-            hasBookmarked: false,
-            hasReposted: false,
-            hasReplied: false,
-          };
-
-          return {
-            ...plainToInstance(PostResponseDto, post, {
-              excludeExtraneousValues: true,
-              exposeUnsetFields: false,
-            }),
-            ...status,
-          };
-        });
-
-        return {
-          posts: postsWithStatus,
-          // No COUNT query here (offset/limit fetch only) — hasNextPage is inferred from
-          // whether this page came back full, not a real total.
-          pagination: {
-            currentPage: page,
-            totalPages: ownPosts.length === limit ? page + 1 : page,
-            totalItems: ownPosts.length,
-            hasNextPage: ownPosts.length === limit,
-            hasPrevPage: page > 1,
-            limit,
-            noFollowing: true,
-          },
-        };
-      }
-
-      // Get posts from followed users
-      const posts = await this.postRepo
-        .createQueryBuilder('post')
-        .leftJoinAndSelect('post.author', 'author')
-        .leftJoinAndSelect('post.media', 'media')
-        .where('post.authorId IN (:...followingIds)', { followingIds })
-        .andWhere('post.visibility IN (:...visibilities)', {
-          visibilities: [PostVisibility.PUBLIC, PostVisibility.FOLLOWERS],
-        })
-        .andWhere('post.deletedAt IS NULL')
-        .orderBy('post.createdAt', 'DESC')
-        .offset((page - 1) * limit)
-        .limit(limit)
-        .getMany();
-
-      //* Get post status
-      const postInfo = posts.map((post) => ({
-        postId: post.id,
-        authorId: post.authorId,
-      }));
-      await Promise.allSettled(
-        postInfo.map((info) => this.incrementViewCount(info.postId)),
+    if (followingIds.length === 0) {
+      qb.where('post.authorId = :userId', { userId }).andWhere(
+        'post.visibility IN (:...visibilities)',
+        { visibilities: [PostVisibility.PUBLIC, PostVisibility.FOLLOWERS] },
       );
-      const statusMap = await this.postStatusService.getPostsStatus(
-        postInfo,
-        userId,
-      );
-
-      //* Merge posts with their status
-      const postsWithStatus = posts.map((post) => {
-        const status = statusMap[post.id] || {
-          hasLiked: false,
-          hasBookmarked: false,
-          hasReposted: false,
-          hasReplied: false,
-          isFollowingAuthor: false,
-        };
-
-        return {
-          ...plainToInstance(PostResponseDto, post, {
-            excludeExtraneousValues: true,
-            exposeUnsetFields: false,
-          }),
-          ...status,
-        };
+    } else {
+      qb.where('post.authorId IN (:...followingIds)', {
+        followingIds,
+      }).andWhere('post.visibility IN (:...visibilities)', {
+        visibilities: [PostVisibility.PUBLIC, PostVisibility.FOLLOWERS],
       });
-
-      return {
-        posts: postsWithStatus,
-        // No COUNT query here (offset/limit fetch only) — hasNextPage is inferred from
-        // whether this page came back full, not a real total.
-        pagination: {
-          currentPage: page,
-          totalPages: posts.length === limit ? page + 1 : page,
-          totalItems: posts.length,
-          hasNextPage: posts.length === limit,
-          hasPrevPage: page > 1,
-          limit,
-        },
-      };
-    } catch (error) {
-      console.error('Error in getFollowingFeed:', error.message);
-      throw error;
     }
+
+    applyCreatedAtCursor(qb, 'post', decodedCursor, limit);
+    const posts = await qb.getMany();
+
+    return this.toStatusedCursorPage(posts, userId, limit);
+  }
+
+  //todo ==================== SHARED: STATUS + VIEW BUFFERING + PAGE BUILD ====================
+  private async toStatusedCursorPage(
+    posts: Post[],
+    userId: string,
+    limit: number,
+  ): Promise<CursorPage<PostResponseDto>> {
+    const postInfo = posts.map((post) => ({
+      postId: post.id,
+      authorId: post.authorId,
+    }));
+    for (const info of postInfo) {
+      this.bufferViewIncrement(info.postId, userId, info.authorId);
+    }
+    const statusMap = await this.postStatusService.getPostsStatus(
+      postInfo,
+      userId,
+    );
+
+    return buildCursorPage(
+      posts,
+      limit,
+      (post) => ({
+        ...plainToInstance(PostResponseDto, post, {
+          excludeExtraneousValues: true,
+          exposeUnsetFields: false,
+        }),
+        ...statusMap[post.id],
+      }),
+      (post) => ({ createdAt: post.createdAt.toISOString(), id: post.id }),
+    );
+  }
+
+  //todo ==================== VIEW-COUNT BUFFERING (FEED-5/FEED-6) ====================
+  //* Buffers the impression in Redis instead of a per-request DB UPDATE; flushed in bulk by
+  //* FlushViewCountsTask. Never counts the author viewing their own feed appearance.
+  private bufferViewIncrement(
+    postId: string,
+    viewerId: string,
+    authorId: string,
+  ): void {
+    if (viewerId === authorId) return;
+    this.redisService
+      .incrby(`viewbuf:${postId}`, 1)
+      .then(() => this.redisService.sadd('viewbuf:dirty', postId))
+      .catch((error) =>
+        this.logger.warn(`Failed to buffer view for post ${postId}`, error),
+      );
+  }
+
+  //* Flushes all buffered view increments to Postgres in one bulk UPDATE. Called by
+  //* FlushViewCountsTask on a short interval — never per-request.
+  async flushViewCounts(): Promise<void> {
+    const dirtyIds = await this.redisService.smembers('viewbuf:dirty');
+    if (dirtyIds.length === 0) return;
+
+    const increments: { id: string; inc: number }[] = [];
+    for (const postId of dirtyIds) {
+      const raw = await this.redisService.getdel(`viewbuf:${postId}`);
+      const inc = raw ? Number(raw) : 0;
+      if (inc > 0) increments.push({ id: postId, inc });
+    }
+
+    if (increments.length > 0) {
+      const values = increments
+        .map((_, i) => `($${i * 2 + 1}::uuid, $${i * 2 + 2}::int)`)
+        .join(', ');
+      const params = increments.flatMap((i) => [i.id, i.inc]);
+      await this.postRepo.query(
+        `UPDATE post AS p SET view_count = p.view_count + v.inc
+         FROM (VALUES ${values}) AS v(id, inc)
+         WHERE p.id = v.id`,
+        params,
+      );
+    }
+
+    await Promise.all(
+      dirtyIds.map((id) => this.redisService.srem('viewbuf:dirty', id)),
+    );
   }
 
   //todo ==================== PRIVATE HELPER METHODS ====================
@@ -589,10 +547,14 @@ export class FeedService {
     }
   }
 
-  private async calculateEnhancedPostScore(
+  private calculateEnhancedPostScore(
     post: Post,
     userId: string,
-  ): Promise<PostScore> {
+    relationship: {
+      viewerFollowsAuthor: Set<string>;
+      authorFollowsViewer: Set<string>;
+    },
+  ): PostScore {
     const now = new Date();
     const postAge = now.getTime() - post.createdAt.getTime();
 
@@ -602,18 +564,27 @@ export class FeedService {
     //* Factor 2: Engagement (0-30 points)
     const engagement = this.calculateEngagementScore(post);
 
-    //* Factor 3: Relationship (0-20 points)
-    const relationship = await this.calculateRelationshipScore(post, userId);
+    //* Factor 3: Relationship (0-20 points) — batched lookup, no per-post query (FEED-2)
+    const relationshipScore = this.calculateRelationshipScore(
+      post,
+      userId,
+      relationship,
+    );
 
     //* Factor 4: Content Quality (0-10 points)
     const content = this.calculateContentScore(post);
 
-    const totalScore = recency + engagement + relationship + content;
+    const totalScore = recency + engagement + relationshipScore + content;
 
     return {
       post,
       score: totalScore,
-      factors: { recency, engagement, relationship, content },
+      factors: {
+        recency,
+        engagement,
+        relationship: relationshipScore,
+        content,
+      },
     };
   }
 
@@ -633,35 +604,53 @@ export class FeedService {
     return Math.min(30, engagementRate * 100);
   }
 
-  private async calculateRelationshipScore(
+  //* Batches the mutual-follow check for an entire candidate set into two IN-queries instead
+  //* of one query per post (the confirmed FEED-2 N+1).
+  private async batchRelationshipScores(
+    posts: Post[],
+    userId: string,
+  ): Promise<{
+    viewerFollowsAuthor: Set<string>;
+    authorFollowsViewer: Set<string>;
+  }> {
+    const authorIds = [...new Set(posts.map((p) => p.authorId))].filter(
+      (id) => id !== userId,
+    );
+    if (authorIds.length === 0) {
+      return { viewerFollowsAuthor: new Set(), authorFollowsViewer: new Set() };
+    }
+
+    const [viewerFollows, authorFollowsBack] = await Promise.all([
+      this.followRepo.find({
+        where: { followerId: userId, followingId: In(authorIds) },
+        select: ['followingId'],
+      }),
+      this.followRepo.find({
+        where: { followerId: In(authorIds), followingId: userId },
+        select: ['followerId'],
+      }),
+    ]);
+
+    return {
+      viewerFollowsAuthor: new Set(viewerFollows.map((f) => f.followingId)),
+      authorFollowsViewer: new Set(authorFollowsBack.map((f) => f.followerId)),
+    };
+  }
+
+  private calculateRelationshipScore(
     post: Post,
     userId: string,
-  ): Promise<number> {
+    relationship: {
+      viewerFollowsAuthor: Set<string>;
+      authorFollowsViewer: Set<string>;
+    },
+  ): number {
     if (post.author.id === userId) return 20; // User's own post
 
-    //* Check if this is a mutual follow
-    const mutualFollows = await this.userRepo
-      .createQueryBuilder('user')
-      .innerJoin(
-        'user.following',
-        'userFollowing',
-        'userFollowing.followingId = :authorId',
-        {
-          authorId: post.author.id,
-        },
-      )
-      .innerJoin(
-        'user.followers',
-        'userFollowers',
-        'userFollowers.followerId = :authorId',
-        {
-          authorId: post.author.id,
-        },
-      )
-      .where('user.id = :userId', { userId })
-      .getCount();
-
-    return mutualFollows > 0 ? 15 : 5;
+    const isMutual =
+      relationship.viewerFollowsAuthor.has(post.authorId) &&
+      relationship.authorFollowsViewer.has(post.authorId);
+    return isMutual ? 15 : 5;
   }
 
   private calculateContentScore(post: Post): number {
@@ -696,14 +685,5 @@ export class FeedService {
     });
 
     return follows.map((follow) => follow.followingId);
-  }
-
-  //* Increment view count (non-blocking)
-  private async incrementViewCount(postId: string) {
-    try {
-      await this.postRepo.increment({ id: postId }, 'viewCount', 1);
-    } catch (error) {
-      console.error('Error incrementing view count:', error);
-    }
   }
 }

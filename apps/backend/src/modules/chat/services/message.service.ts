@@ -21,8 +21,13 @@ import { CloudinaryService } from '../../../common/cloudinary/cloudinary.service
 import { plainToInstance } from 'class-transformer';
 import { MessageResponseDto } from '../dto/response-dtos/message-response.dto';
 import { ReactionResponseDto } from '../dto/response-dtos/reaction-response.dto';
-import { PageMeta, MessageMediaDto, NotificationType } from '@echo/shared';
-import { buildPageMeta } from '../../../common/pagination/build-page-meta';
+import type { Cursor, CursorPage } from '@echo/shared';
+import { MessageMediaDto, NotificationType } from '@echo/shared';
+import {
+  applyCreatedAtCursor,
+  buildCursorPage,
+  decodeRequestCursor,
+} from '../../../common/pagination/apply-cursor';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 
 /** Maps Cloudinary's `format` (from the verified resource) to a MIME type for the closed,
@@ -41,11 +46,6 @@ const FORMAT_TO_MIME_TYPE: Record<string, string> = {
   m4a: 'audio/m4a',
   ogg: 'audio/ogg',
 };
-
-export interface PaginatedMessages {
-  messages: Message[];
-  pagination: PageMeta;
-}
 
 export interface SendMessageResult {
   message: MessageResponseDto;
@@ -298,10 +298,9 @@ export class MessagesService {
   async getConversationMessages(
     conversationId: string,
     userId: string,
-    page: number = 1,
+    cursor?: string,
     limit: number = 50,
-    before?: Date,
-  ) {
+  ): Promise<CursorPage<MessageResponseDto>> {
     try {
       //* 1. Verify user is participant
       const participant = await this.participantRepo.findOne({
@@ -315,7 +314,10 @@ export class MessagesService {
       if (!participant) {
         throw new ForbiddenException('Not a participant of this conversation');
       }
-      //* 2. Build query with pagination
+      const decodedCursor = decodeRequestCursor<Cursor>(cursor);
+
+      //* 2. Build query with keyset pagination — replaces the previous skip/take +
+      //*    ad hoc `before` timestamp filter (which drifted under concurrent sends).
       const queryBuilder = this.messageRepo
         .createQueryBuilder('message')
         .leftJoinAndSelect('message.sender', 'sender')
@@ -329,30 +331,30 @@ export class MessagesService {
         .andWhere(
           '(message.deletedForUserId IS NULL OR message.deletedForUserId != :userId)',
           { userId },
-        )
-        .orderBy('message.createdAt', 'DESC');
+        );
 
-      //* 3. Apply cursor-based pagination if before date provided
-      if (before) {
-        queryBuilder.andWhere('message.createdAt < :before', { before });
-      }
-
-      const [messages, total] = await queryBuilder
-        .skip((page - 1) * limit)
-        .take(limit)
-        .getManyAndCount();
+      applyCreatedAtCursor(queryBuilder, 'message', decodedCursor, limit);
+      const messages = await queryBuilder.getMany();
 
       //* A GET must not silently mutate read state (that was the root cause of
       //* unreadCount flipping back after opening a conversation — see mark-as-read
       //* consolidation notes). Marking read is now an explicit client action via
       //* `mark_read` (socket) / `POST conversations/:id/read`, both of which go
       //* through the single receipt-based `markMessagesAsRead` below.
-      return {
-        messages: plainToInstance(MessageResponseDto, messages.reverse(), {
-          excludeExtraneousValues: true,
-        }), // Return in chronological order
-        pagination: buildPageMeta({ page, limit, total }),
-      };
+      const page = buildCursorPage(
+        messages,
+        limit,
+        (message) =>
+          plainToInstance(MessageResponseDto, message, {
+            excludeExtraneousValues: true,
+          }),
+        (message) => ({
+          createdAt: message.createdAt.toISOString(),
+          id: message.id,
+        }),
+      );
+      //* Messages come back newest-first (DESC keyset); reverse to chronological order.
+      return { ...page, items: page.items.slice().reverse() };
     } catch (error) {
       this.logger.error(
         `Error getting conversation messages: ${error.message}`,

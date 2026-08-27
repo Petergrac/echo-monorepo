@@ -3,6 +3,7 @@
 
 export * from './enums';
 export * from './pagination';
+export * from './cursor';
 export * from './upload';
 export * from './contracts/user';
 export * from './contracts/post';

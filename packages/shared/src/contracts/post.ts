@@ -62,6 +62,17 @@ export const createPostSchema = z.object({
 
 export type CreatePost = z.infer<typeof createPostSchema>;
 
-export const updatePostSchema = createPostSchema.partial();
+export const updatePostSchema = z.object({
+  content: z.string().max(200).optional(),
+  visibility: z.nativeEnum(PostVisibility).optional(),
+  isSensitive: z.boolean().optional(),
+  /** Ids of existing media rows to retain, unmodified. Anything not listed is removed. */
+  keepMediaIds: z.array(z.string()).optional(),
+  /** New media to attach, verified against Cloudinary the same way createPost does. */
+  addMedia: z
+    .array(z.object({ publicId: z.string(), editSpec: editSpecSchema.optional() }))
+    .max(5)
+    .optional(),
+});
 
 export type UpdatePost = z.infer<typeof updatePostSchema>;

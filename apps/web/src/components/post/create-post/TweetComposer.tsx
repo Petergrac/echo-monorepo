@@ -17,21 +17,35 @@ import { toast } from "sonner";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { EditSpec } from "@echo/shared";
 import { cn } from "@/lib/utils";
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert, X } from "lucide-react";
+import { isAxiosError } from "axios";
+import type { Post } from "@/types/post";
 
 type VisibilitySetting = "public" | "followers" | "private";
 type feedTypeType = "forYou" | "following";
-const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
-  const [tweetContent, setTweetContent] = useState("");
+
+interface TweetComposerProps {
+  feedType: feedTypeType;
+  /** When present, the composer edits this post (PATCH) instead of creating a new one. */
+  editingPost?: Post;
+  onEditDone?: () => void;
+}
+
+const TweetComposer = ({ editingPost, onEditDone }: TweetComposerProps) => {
+  const [tweetContent, setTweetContent] = useState(editingPost?.content ?? "");
   const [files, setFiles] = useState<FileList | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
-  const [visibilitySetting, setVisibilitySetting] =
-    useState<VisibilitySetting>("public");
-  const [isSensitive, setIsSensitive] = useState(false);
+  const [visibilitySetting, setVisibilitySetting] = useState<VisibilitySetting>(
+    editingPost?.visibility ?? "public",
+  );
+  const [isSensitive, setIsSensitive] = useState(editingPost?.isSensitive ?? false);
   const [editSpecs, setEditSpecs] = useState<Map<File, EditSpec>>(new Map());
   const [editingFile, setEditingFile] = useState<File | null>(null);
   const [editingFileUrl, setEditingFileUrl] = useState<string | null>(null);
+  const [keptMediaIds, setKeptMediaIds] = useState<Set<string>>(
+    () => new Set(editingPost?.media.map((m) => m.id) ?? []),
+  );
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const queryClient = useQueryClient();
 
@@ -69,24 +83,41 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
           uploadMediaFile("post", file, (percent) => updateProgress(index, percent)),
         ),
       );
+      const addMedia = uploaded.map((u, index) => ({
+        publicId: u.publicId,
+        editSpec: editSpecs.get(fileArray[index]),
+      }));
+
+      if (editingPost) {
+        //* Edit: only the media diff travels — keepMediaIds + addMedia, never a full
+        //* replace (see posts.service.ts's updatePost for the matching backend shape).
+        await api.patch(`posts/${editingPost.id}`, {
+          content: tweetContent,
+          visibility: visibilitySetting,
+          isSensitive,
+          keepMediaIds: Array.from(keptMediaIds),
+          addMedia,
+        });
+        return;
+      }
 
       //* 2. Send the post as plain JSON — only the verified publicIds (+ any edit spec
       //*    attached in the composer), not the bytes
       await api.post(`posts/`, {
         content: tweetContent,
         visibility: visibilitySetting,
-        media: uploaded.map((u, index) => ({
-          publicId: u.publicId,
-          editSpec: editSpecs.get(fileArray[index]),
-        })),
+        media: addMedia,
         isSensitive,
       });
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["posts"] });
+      if (editingPost) {
+        toast.success("Post updated successfully!");
+        onEditDone?.();
+        return;
+      }
       setTweetContent("");
-      queryClient.invalidateQueries({
-        queryKey: ["posts", feedType],
-      });
       toast.success("Tweet posted successfully!");
       setFiles(null);
       setEditSpecs(new Map());
@@ -98,6 +129,10 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
       setUploadProgress(0);
     },
     onError: (error: Error) => {
+      if (isAxiosError(error) && error.response?.status === 409) {
+        toast.error("This post changed elsewhere — refresh and try again");
+        return;
+      }
       toast.error(error.message);
     },
   });
@@ -124,8 +159,12 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
     }, 0);
   };
   //todo=> Handle post submission
+  const hasContent =
+    tweetContent.trim().length > 0 ||
+    (files && files.length > 0) ||
+    keptMediaIds.size > 0;
   const handleSubmit = async () => {
-    if (!tweetContent.trim() && (!files || files.length === 0)) {
+    if (!hasContent) {
       toast.warning("Please add some content or media");
       return;
     }
@@ -164,8 +203,44 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
             maxLength={280}
           />
 
+          {/*//? Existing media (edit mode) — remove toggles it out of keepMediaIds; it's
+          //? never re-uploaded or re-verified, only dropped from the kept set. */}
+          {editingPost && editingPost.media.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {editingPost.media
+                .filter((m) => keptMediaIds.has(m.id))
+                .map((m) => (
+                  <div key={m.id} className="relative w-20 h-20 rounded-lg overflow-hidden border">
+                    {m.resourceType === "video" ? (
+                      <video src={m.mediaUrl} className="w-full h-full object-cover" />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={m.mediaUrl} alt="" className="w-full h-full object-cover" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setKeptMediaIds((prev) => {
+                          const next = new Set(prev);
+                          next.delete(m.id);
+                          return next;
+                        })
+                      }
+                      className="absolute top-1 right-1 bg-black/60 text-white rounded-full p-1 hover:bg-black/80"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
+
           {/*//? Media Upload Section */}
-          <MediaUpload files={files} setFiles={setFiles} maxFiles={5} />
+          <MediaUpload
+            files={files}
+            setFiles={setFiles}
+            maxFiles={Math.max(0, 5 - keptMediaIds.size)}
+          />
 
           {/*//? File Preview (when files are selected) */}
           {files && files.length > 0 && (
@@ -230,10 +305,10 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
             />
             <Button
               onClick={handleSubmit}
-              disabled={!tweetContent.trim() && (!files || files.length === 0)}
+              disabled={!hasContent}
               className="my-6 rounded-full text-white bg-sky-500 hover:bg-sky-600 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Post
+              {editingPost ? "Save" : "Post"}
             </Button>
           </div>
         </div>

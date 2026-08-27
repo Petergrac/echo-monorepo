@@ -31,7 +31,9 @@ export default function PostsList({ feedType }: PostsListProps) {
   } = useUniversalInfiniteQuery<Post>(
     ["posts", feedType], //* Unique key per feed type
     endpoint,
-    20
+    20,
+    {},
+    "cursor"
   );
 
   //* 2. Flatten the nested pages into a single array

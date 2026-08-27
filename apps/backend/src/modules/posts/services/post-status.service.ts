@@ -44,7 +44,7 @@ export class PostStatusService {
    */
   async getPostStatus(
     postId: string,
-    userId: string,
+    userId: string | undefined,
     authorId: string,
   ): Promise<PostStatus> {
     if (!userId) {
@@ -77,8 +77,16 @@ export class PostStatusService {
 
   async getPostsStatus(
     postsInfo: PostInfo[],
-    userId: string,
+    userId: string | undefined,
   ): Promise<PostStatusMap> {
+    //* Anonymous viewer: every post defaults to the same non-authenticated status —
+    //* mirrors getPostStatus's guard above (previously missing here, a real bug when
+    //* called with an undefined viewerId).
+    if (!userId) {
+      const defaults = this.getDefaultStatus();
+      return Object.fromEntries(postsInfo.map((p) => [p.postId, defaults]));
+    }
+
     //? Extract arrays for queries
     const postIds = postsInfo.map((p) => p.postId);
     const authorIds = [...new Set(postsInfo.map((p) => p.authorId))];

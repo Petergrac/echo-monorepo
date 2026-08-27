@@ -20,6 +20,7 @@ import { FeedService } from './services/feed.service';
 import { HashtagController } from './controllers/hashtag.controller';
 import { MentionController } from './controllers/mention.controller';
 import { DeleteOrphanedHashTagsTask } from '../../common/tasks/cleanup.task';
+import { FlushViewCountsTask } from '../../common/tasks/flush-view-counts.task';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { Follow } from '../users/follow/entities/follow.entity';
 import { PostStatusService } from './services/post-status.service';
@@ -56,6 +57,7 @@ import { PostStatusService } from './services/post-status.service';
     MentionService,
     FeedService,
     DeleteOrphanedHashTagsTask,
+    FlushViewCountsTask,
   ],
 })
 export class PostsModule {}

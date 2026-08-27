@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { QueryRunner, Repository, In } from 'typeorm';
 import { Mention } from '../entities/mention.entity';
 import { User } from '../../auth/entities/user.entity';
 import { Post } from '../entities/post.entity';
@@ -152,6 +152,14 @@ export class MentionService {
     } finally {
       await queryRunner.release();
     }
+  }
+
+  //TODO ==================== DELETE A POST'S MENTIONS (for edit re-extraction) ====================
+  async deletePostMentions(
+    postId: string,
+    queryRunner: QueryRunner,
+  ): Promise<void> {
+    await queryRunner.manager.delete(Mention, { post: { id: postId } });
   }
 
   //TODO ==================== GET USER MENTIONS ====================

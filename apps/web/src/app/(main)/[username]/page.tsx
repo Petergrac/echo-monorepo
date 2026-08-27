@@ -25,7 +25,9 @@ export default function UserPosts() {
   } = useUniversalInfiniteQuery<Post>(
     ["posts", username], //* Unique key per feed type
     `posts/user/${username}`,
-    20
+    20,
+    {},
+    "cursor"
   );
 
   //* 2. Flatten the nested pages into a single array

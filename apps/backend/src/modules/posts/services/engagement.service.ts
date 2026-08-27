@@ -5,7 +5,9 @@ import {
   ConflictException,
   BadRequestException,
   Inject,
+  Logger,
 } from '@nestjs/common';
+import { isUniqueViolation } from '../../../common/utils/db-errors';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Not, QueryRunner, Repository } from 'typeorm';
 import { AuditLogService } from '../../../common/services/audit.service';
@@ -35,6 +37,8 @@ import { MediaMeta } from '@echo/shared';
 
 @Injectable()
 export class EngagementService {
+  private readonly logger = new Logger(EngagementService.name);
+
   constructor(
     //* Repositories
     @InjectRepository(Like) private readonly likeRepo: Repository<Like>,
@@ -116,7 +120,9 @@ export class EngagementService {
           postId: postId,
         });
       } else {
-        //* 5. Create new like
+        //* 5. Create new like. The (post, user) unique index is the idempotency key
+        //*    (DDIA reliability) — see the outer catch for how a lost insert race
+        //*    still resolves to a coherent result instead of a raw 500.
         const newLike = this.likeRepo.create({
           post: { id: postId },
           user: { id: userId },
@@ -156,7 +162,12 @@ export class EngagementService {
       return { status: action, postId };
     } catch (error) {
       await queryRunner.rollbackTransaction();
-      console.log(error);
+      //* Lost the (post, user) unique-index insert race to a concurrent duplicate
+      //* request — that request's like already committed. Idempotent no-op, not an error.
+      if (isUniqueViolation(error)) {
+        return { status: 'LIKED' as const, postId };
+      }
+      this.logger.error('Error toggling like', error);
       throw error;
     } finally {
       await queryRunner.release();
@@ -275,7 +286,7 @@ export class EngagementService {
         await queryRunner.manager.restore(Bookmark, existingBookmark.id);
         action = 'BOOKMARKED';
       } else {
-        //* 5. Create new bookmark
+        //* 5. Create new bookmark. The (post, user) unique index is the idempotency key.
         const newBookmark = this.bookmarkRepo.create({
           post: { id: postId },
           user: { id: userId },
@@ -302,6 +313,11 @@ export class EngagementService {
       return { status: action, postId };
     } catch (error) {
       await queryRunner.rollbackTransaction();
+      //* Lost the unique-index insert race to a concurrent duplicate request.
+      if (isUniqueViolation(error)) {
+        return { status: 'BOOKMARKED' as const, postId };
+      }
+      this.logger.error('Error toggling bookmark', error);
       throw error;
     } finally {
       await queryRunner.release();
@@ -349,7 +365,7 @@ export class EngagementService {
         pagination: buildPageMeta({ page, limit, total }),
       };
     } catch (error) {
-      console.log(error);
+      this.logger.error('Error getting user bookmarks', error);
       throw error;
     }
   }
@@ -598,7 +614,7 @@ export class EngagementService {
     } catch (error) {
       await queryRunner.rollbackTransaction();
       await this.deleteFilesFromCloudinary(uploadedResponse);
-      console.log(error);
+      this.logger.error(error);
       throw error;
     } finally {
       await queryRunner.release();
@@ -725,7 +741,7 @@ export class EngagementService {
     } catch (error) {
       await queryRunner.rollbackTransaction();
       await this.deleteFilesFromCloudinary(uploadedResponse);
-      console.log(error);
+      this.logger.error(error);
       throw error;
     } finally {
       await queryRunner.release();
@@ -997,7 +1013,11 @@ export class EngagementService {
       return { status: action, postId };
     } catch (error) {
       await queryRunner.rollbackTransaction();
-      console.log(error);
+      //* Lost the (user, originalPost) unique-index insert race to a concurrent repost.
+      if (isUniqueViolation(error)) {
+        return { status: 'REPOSTED' as const, postId };
+      }
+      this.logger.error(error);
       throw error;
     } finally {
       await queryRunner.release();
@@ -1081,7 +1101,7 @@ export class EngagementService {
         pagination: buildPageMeta({ page, limit, total }),
       };
     } catch (error) {
-      console.log(error);
+      this.logger.error(error);
       throw error;
     }
   }

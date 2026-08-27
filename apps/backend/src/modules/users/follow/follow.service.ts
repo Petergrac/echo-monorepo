@@ -14,6 +14,7 @@ import { plainToInstance } from 'class-transformer';
 import { UserResponseDto } from '../../auth/dto/user-response.dto';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { NotificationType } from '../../notifications/entities/notification.entity';
+import { isUniqueViolation } from '../../../common/utils/db-errors';
 import type { Cache } from 'cache-manager';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { buildPageMeta } from '../../../common/pagination/build-page-meta';
@@ -102,13 +103,19 @@ export class FollowService {
       return { status: 'FOLLOWED', target: target.username };
     }
 
-    //* NEW FOLLOW
-    const newFollow = this.followRepo.create({
-      follower: { id: currentUserId },
-      following: { id: target.id },
-    });
-
-    await this.followRepo.save(newFollow);
+    //* NEW FOLLOW. The (follower, following) unique index is the idempotency key — a
+    //* concurrent duplicate follow loses the insert race but still resolves to a coherent
+    //* "FOLLOWED" result instead of a raw 500.
+    try {
+      const newFollow = this.followRepo.create({
+        follower: { id: currentUserId },
+        following: { id: target.id },
+      });
+      await this.followRepo.save(newFollow);
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      return { status: 'FOLLOWED', target: target.username };
+    }
 
     //* SEND FOLLOW NOTIFICATION(NEW)
     await this.notificationService.createNotification({

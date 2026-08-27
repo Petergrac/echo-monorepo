@@ -24,6 +24,7 @@ import type { Request } from 'express';
 import { SendMessageDto } from '../dto/send-message.dto';
 import { ChatGateway } from '../gateway/chat.gateway';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { CursorPaginationDto } from '../../../common/pagination/cursor-pagination.dto';
 @ApiTags('Chat')
 @Controller('chat')
 @UseGuards(JwtAuthGuard)
@@ -126,18 +127,14 @@ export class ChatController {
   async getMessages(
     @Req() req: Request,
     @Param('id', new ParseUUIDPipe()) conversationId: string,
-    @Query('page') page: number = 1,
-    @Query('limit') limit: number = 50,
-    @Query('before') before?: string,
+    @Query() query: CursorPaginationDto,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const beforeDate = before ? new Date(before) : undefined;
     return this.messagesService.getConversationMessages(
       conversationId,
       userId,
-      page,
-      limit,
-      beforeDate,
+      query.cursor,
+      query.limit,
     );
   }
 
