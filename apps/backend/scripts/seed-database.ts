@@ -3,6 +3,7 @@ import { SnakeNamingStrategy } from 'typeorm-naming-strategy';
 import { faker } from '@faker-js/faker';
 import * as argon2 from 'argon2';
 import { config } from 'dotenv';
+import { MediaResourceType } from '@echo/shared';
 
 // Load environment variables
 config();
@@ -416,16 +417,16 @@ class DatabaseSeeder {
       if (post.mediaCount > 0) {
         for (let i = 0; i < post.mediaCount; i++) {
           const mediaType = faker.helpers.arrayElement([
-            'image',
-            'image',
-            'image',
-            'video',
+            MediaResourceType.IMAGE,
+            MediaResourceType.IMAGE,
+            MediaResourceType.IMAGE,
+            MediaResourceType.VIDEO,
           ]); // Mostly images
           const width = faker.number.int({ min: 480, max: 1920 });
           const height = faker.number.int({ min: 270, max: 1080 });
           const media = mediaRepository.create({
             mediaUrl:
-              mediaType === 'image'
+              mediaType === MediaResourceType.IMAGE
                 ? faker.image.urlPicsumPhotos()
                 : 'https://example.com/video.mp4', // Placeholder for videos
             publicId: `media_${post.id}_${i}`,
@@ -433,11 +434,12 @@ class DatabaseSeeder {
             width,
             height,
             durationMs:
-              mediaType === 'video'
+              mediaType === MediaResourceType.VIDEO
                 ? faker.number.int({ min: 3000, max: 120000 })
                 : null,
             bytes: faker.number.int({ min: 50_000, max: 8_000_000 }),
-            format: mediaType === 'image' ? 'jpg' : 'mp4',
+            format: mediaType === MediaResourceType.IMAGE ? 'jpg' : 'mp4',
+            editSpec: null,
             post,
             postId: post.id,
             createdAt: post.createdAt,

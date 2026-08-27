@@ -23,9 +23,7 @@ const TweetComposerDialog = ({ trigger }: { trigger: React.ReactNode }) => {
           </div>
         </DialogHeader>
         <Separator />
-        <div className="z-9999">
-          <TweetComposer feedType="forYou" />
-        </div>
+        <TweetComposer feedType="forYou" />
       </DialogContent>
     </Dialog>
   );

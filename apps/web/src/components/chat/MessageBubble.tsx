@@ -7,6 +7,7 @@ import { useChat } from "@/lib/hooks/useChat";
 import Image from "next/image";
 import { ChatMessage } from "@/types/chat";
 import EmojiPickerButton from "../post/create-post/EmojiPicker";
+import FullscreenOverlay from "@/components/ui/fullscreen-overlay";
 import { Dispatch, SetStateAction, useState } from "react";
 import {
   DropdownMenu,
@@ -114,8 +115,8 @@ export function MessageBubble({
                 />
               )}
               {previewImage && message.media.mimeType.startsWith("image/") && (
-                <div
-                  className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50"
+                <FullscreenOverlay
+                  className="bg-black/75"
                   onClick={() => setPreviewImage(!previewImage)}
                 >
                   <Image
@@ -125,7 +126,7 @@ export function MessageBubble({
                     width={800}
                     height={600}
                   />
-                </div>
+                </FullscreenOverlay>
               )}
               {/* VIDEO */}
               {message.media.mimeType.startsWith("video/") && (

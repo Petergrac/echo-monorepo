@@ -36,7 +36,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <link rel="icon" href="/echoIcon.png" />
       <body
-        className={`${geistSans.variable} w-full sm:max-w-[900px] mx-auto flex justify-center h-screen overflow-hidden ${geistMono.variable} antialiased`}
+        className={`${geistSans.variable} w-full flex justify-center h-screen overflow-hidden ${geistMono.variable} antialiased`}
       >
         {" "}
         <ThemeProvider
@@ -49,17 +49,19 @@ export default function RootLayout({
             <QueryProvider>
               <NotificationPermission />
               <SidebarProvider>
-                <div className="sm:hidden">
-                  <Sidebar />
-                </div>
-                <div className="hidden sm:block">
-                  <LeftBar />
-                </div>
+                <div className="flex w-full max-w-[1400px] justify-center">
+                  <div className="sm:hidden">
+                    <Sidebar />
+                  </div>
+                  <div className="hidden sm:block shrink-0">
+                    <LeftBar />
+                  </div>
 
-                <main className="w-full sm:min-w-150 h-screen overflow-y-auto">
-                  {children}
-                </main>
-                <RightBar />
+                  <main className="flex-1 min-w-0 sm:min-w-150 h-screen overflow-y-auto">
+                    {children}
+                  </main>
+                  <RightBar />
+                </div>
               </SidebarProvider>
               <Toaster position="top-center" richColors={true} />
             </QueryProvider>

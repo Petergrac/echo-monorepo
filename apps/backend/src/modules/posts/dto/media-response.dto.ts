@@ -4,6 +4,7 @@ import { buildMediaDeliveryUrl } from '../../../common/cloudinary/media-url.util
 
 interface MediaSource {
   publicId: string;
+  mediaUrl: string;
   resourceType: MediaResourceType;
   editSpec?: EditSpec | null;
   width?: number | null;
@@ -14,9 +15,14 @@ export class MediaResponseDto implements MediaDto {
   @Expose()
   id: string;
 
+  // Only recompute the delivery URL from publicId when there's an edit to apply — the
+  // stored mediaUrl (Cloudinary's own secure_url from verification time) is otherwise
+  // already correct and cheaper/more robust than reconstructing it.
   @Expose()
   @Transform(({ obj }: { obj: MediaSource }) =>
-    buildMediaDeliveryUrl(obj.publicId, obj.resourceType, obj.editSpec),
+    obj.editSpec
+      ? buildMediaDeliveryUrl(obj.publicId, obj.resourceType, obj.editSpec)
+      : obj.mediaUrl,
   )
   mediaUrl: string;
 

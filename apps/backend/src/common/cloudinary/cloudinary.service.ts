@@ -148,14 +148,12 @@ export class CloudinaryService {
     publicId: string,
     expectedFolderPrefix: string,
   ): Promise<MediaMeta> {
-    let result: CloudinaryResourceResponse;
-    try {
-      result = (await this.cloudinary.api.resource(publicId, {
-        resource_type: 'auto',
-      })) as CloudinaryResourceResponse;
-    } catch {
-      throw new NotFoundException('Uploaded asset not found or not verifiable');
-    }
+    // Cloudinary's Admin API resource lookup doesn't accept resource_type: 'auto'
+    // (that's an upload-time-only value) — it must be told 'image' or 'video'
+    // explicitly. We don't know which the client uploaded, so try both.
+    const result =
+      (await this.lookupResource(publicId, 'image')) ??
+      (await this.lookupResource(publicId, 'video'));
     if (!result?.public_id?.startsWith(expectedFolderPrefix)) {
       throw new NotFoundException('Uploaded asset not found or not verifiable');
     }
@@ -169,6 +167,19 @@ export class CloudinaryService {
       bytes: result.bytes,
       format: result.format,
     };
+  }
+
+  private async lookupResource(
+    publicId: string,
+    resourceType: 'image' | 'video',
+  ): Promise<CloudinaryResourceResponse | null> {
+    try {
+      return (await this.cloudinary.api.resource(publicId, {
+        resource_type: resourceType,
+      })) as CloudinaryResourceResponse;
+    } catch {
+      return null;
+    }
   }
 
   async verifyMediaBatch(

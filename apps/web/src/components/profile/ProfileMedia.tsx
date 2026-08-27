@@ -9,6 +9,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { startTransition, useOptimistic, useState } from "react";
 import ProfileEdit from "./ProfileEdit";
+import FullscreenOverlay from "@/components/ui/fullscreen-overlay";
 
 const ProfileMedia = ({ user }: { user: UserType }) => {
   const [showBio, setShowBio] = useState(false);
@@ -50,7 +51,7 @@ const ProfileMedia = ({ user }: { user: UserType }) => {
   return (
     <div className="mt-14 relative">
       {preview && prev.url && (
-        <div className="fixed inset-0 z-9999 w-full h-full flex items-center justify-center bg-black/95">
+        <FullscreenOverlay>
           <button
             onClick={() => setPreview(false)}
             className="absolute top-4 left-4 text-white text-2xl"
@@ -68,7 +69,7 @@ const ProfileMedia = ({ user }: { user: UserType }) => {
             width={prev.type === "banner" ? 600 : 400}
             alt="image-preview"
           />
-        </div>
+        </FullscreenOverlay>
       )}
       <Image
         src={user.avatar ?? cloudinaryDefaultImage}

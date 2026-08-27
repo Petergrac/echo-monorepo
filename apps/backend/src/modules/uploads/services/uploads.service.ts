@@ -62,8 +62,12 @@ export class UploadsService {
       );
     }
 
+    // Cloudinary prepends `folder` to `public_id` itself when both are present in the
+    // upload request — sending an already-folder-qualified public_id here would double it
+    // up (echo/posts/x/echo/posts/x/uuid). Keep this bare; the folder is applied once, by
+    // Cloudinary, at upload time.
     const folder = `echo/${dto.kind}s/${userId}`;
-    const publicId = `${folder}/${randomUUID()}`;
+    const publicId = randomUUID();
     const timestamp = Math.round(Date.now() / 1000);
 
     const { signature } = this.cloudinary.signUpload({

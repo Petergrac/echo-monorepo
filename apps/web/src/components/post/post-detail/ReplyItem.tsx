@@ -17,6 +17,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useUniversalInfiniteQuery } from "@/lib/hooks/useUniversalInfiniteQuery";
 import InfiniteScrollTrigger from "@/components/shared/infiniteScrollTrigger";
 import { useClickOutside } from "@/lib/hooks/useClickOutside";
+import FullscreenOverlay from "@/components/ui/fullscreen-overlay";
 import { toast } from "sonner";
 
 export default function ReplyItem({
@@ -165,7 +166,7 @@ export default function ReplyItem({
             />
           )}
           {preview && reply.media.length > 0 && (
-            <div className="fixed inset-0 z-9999 flex items-center justify-center bg-black/95">
+            <FullscreenOverlay>
               <button
                 onClick={() => setPreview(false)}
                 className="absolute top-4 right-4 text-white text-2xl"
@@ -180,7 +181,7 @@ export default function ReplyItem({
                 className="mt-1 rounded-sm"
                 height={400}
               />
-            </div>
+            </FullscreenOverlay>
           )}
           {/* Action Buttons */}
           <div className="flex gap-4 mt-2 text-xs font-semibold text-gray-500">
@@ -205,7 +206,7 @@ export default function ReplyItem({
           {replyInput && (
             <div
               ref={replyRef}
-              className="fixed bottom-0 w-full sm:w-150 sm:left-1/2 sm:-translate-x-1/3 z-80 bg-black left-0"
+              className="fixed bottom-0 w-full sm:w-150 sm:left-1/2 sm:-translate-x-1/3 z-30 bg-black left-0"
             >
               <ReplyCompose
                 value={value}

@@ -10,7 +10,7 @@ const BackBar = ({ type, push }: { type: string; push?: boolean }) => {
         if (push) router.push("/feed");
         else router.back();
       }}
-      className="fixed border-b-2 pl-2 py-5 top-0 z-56 w-full bg-transparent backdrop-blur-2xl flex-col supports-backdrop-filter:bg-background/8 flex sm:w-[600px]"
+      className="sticky border-b-2 pl-2 py-5 top-0 z-20 w-full bg-transparent backdrop-blur-2xl flex-col supports-backdrop-filter:bg-background/8 flex"
     >
       <div className="flex gap-3">
         <ArrowLeft />
