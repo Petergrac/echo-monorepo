@@ -1,31 +1,26 @@
 "use client";
 import { useEffect } from "react";
 import { useWebSocketStore } from "@/stores/websocket-store";
-import { useAuthActions } from "@/stores/useStore";
-import api from "@/lib/api/axios";
 import { useChatStore } from "@/stores/chat-store";
 
+/**
+ * Nudges a dropped socket back up if it's exhausted its own reconnection
+ * attempts. Each (re)connect mints its own fresh ticket (see chat-socket.ts /
+ * socket.ts), so there's no token to refresh here anymore — just retry.
+ */
 export function LeftBarPing() {
-  const { isConnected, setAccessToken } = useWebSocketStore();
-  const { setChatAccessToken } = useChatStore();
-  const { fetchCurrentUser } = useAuthActions();
+  const { isConnected, initializeSocket } = useWebSocketStore();
+  const { isConnected: isChatConnected, initializeChatSocket } =
+    useChatStore();
 
   useEffect(() => {
-    const interval = setInterval(async () => {
-      if (!isConnected) {
-        try {
-          const { data } = await api.get("auth/refresh");
-          const accessToken = data.access_token;
-          setAccessToken(accessToken);
-          setChatAccessToken(accessToken);
-        } catch (error) {
-          console.error("Failed to refresh token for websocket:", error);
-        }
-      }
+    const interval = setInterval(() => {
+      if (!isConnected) initializeSocket();
+      if (!isChatConnected) initializeChatSocket();
     }, 10000);
 
     return () => clearInterval(interval);
-  }, [isConnected, setAccessToken, fetchCurrentUser, setChatAccessToken]);
+  }, [isConnected, isChatConnected, initializeSocket, initializeChatSocket]);
 
   return null;
 }

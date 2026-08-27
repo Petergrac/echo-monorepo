@@ -112,6 +112,11 @@ export class MessageResponseDto implements MessageDto {
   metadata?: Record<string, any>;
 
   @Expose()
+  @IsOptional()
+  @IsString()
+  clientMessageId?: string;
+
+  @Expose()
   @IsString()
   createdAt: string;
 

@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-return */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import {
   ConnectedSocket,
   MessageBody,
@@ -9,7 +7,6 @@ import {
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
-  WsException,
 } from '@nestjs/websockets';
 import { NotificationsService } from '../services/notifications.service';
 import { Server, Socket } from 'socket.io';
@@ -21,18 +18,15 @@ import {
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../../auth/entities/user.entity';
 import { NotificationPreferenceService } from '../services/notification-preference.service';
+import { getCorsOrigins } from '../../../common/config/cors-origins';
+import { RedisService } from '../../../common/redis/redis.service';
+import { PresenceService } from '../../../common/redis/presence.service';
 
-interface OnlineUser {
-  socketId: string;
-  username: string;
-  userId: string;
-  connectedAt: Date;
-}
+const MAX_SOCKET_LIFETIME_MS = 30 * 60 * 1000;
 
 @UsePipes(
   new ValidationPipe({
@@ -44,7 +38,7 @@ interface OnlineUser {
 )
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: getCorsOrigins(),
     credentials: true,
   },
   transports: ['websocket', 'polling'],
@@ -55,7 +49,7 @@ export class NotificationsGateway
 {
   @WebSocketServer() server: Server;
   private readonly logger = new Logger(NotificationsGateway.name);
-  private onlineUsers: Map<string, OnlineUser> = new Map();
+  private readonly lifetimeTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(
     //* Repositories
@@ -63,76 +57,100 @@ export class NotificationsGateway
     //* Services
     @Inject(forwardRef(() => NotificationsService))
     private readonly notificationsService: NotificationsService,
-    private readonly jwtService: JwtService,
     private readonly prefService: NotificationPreferenceService,
+    private readonly redisService: RedisService,
+    private readonly presenceService: PresenceService,
   ) {}
   //TODO ===============... AFTER INIT ====================
-  afterInit() {
+  /**
+   * Handshake middleware runs before the client's `connect` event fires —
+   * unlike `handleConnection` (which runs after), this guarantees
+   * `client.data.user` is set before any client-emitted event can possibly
+   * arrive, closing the race where a fast client emits right after `connect`.
+   */
+  afterInit(server: Server) {
     this.logger.log('🔌 Notifications WebSocket Gateway initialized');
+    server.use((client: Socket, next) => {
+      void (async () => {
+        try {
+          const userId = await this.consumeTicket(client);
+          if (!userId) {
+            next(new Error('Unauthorized'));
+            return;
+          }
+          const userFromDatabase = await this.userRepo
+            .createQueryBuilder('user')
+            .leftJoinAndSelect('user.notificationPreferences', 'prefs')
+            .where('user.id = :id', { id: userId })
+            .andWhere('user.deletedAt IS NULL')
+            .getOne();
+          if (!userFromDatabase) {
+            next(new Error('Unauthorized'));
+            return;
+          }
+          client.data.user = { userId };
+          client.data.username = userFromDatabase.username;
+          next();
+        } catch (error) {
+          this.logger.error(`WebSocket handshake failed: ${error.message}`);
+          next(new Error('Unauthorized'));
+        }
+      })();
+    });
   }
   //TODO ============ HANDLE CONNECTIONS ---------------=====
   async handleConnection(client: Socket) {
     try {
-      //* Auth
-      const token = this.extractTokenFromHeader(client);
-      if (!token) throw new WsException('Unauthorized');
-      const payload = this.jwtService.verify(token, {
-        secret: process.env.JWT_SECRET,
-      });
-      client.data.user = payload;
-      const user = client.data.user as { sub: string };
-      //* Get Username from the database
-      const userFromDatabase = await this.userRepo
-        .createQueryBuilder('user')
-        .leftJoinAndSelect('user.notificationPreferences', 'prefs')
-        .where('user.id = :id', { id: user.sub })
-        .andWhere('user.deletedAt IS NULL')
-        .getOne();
-      if (!userFromDatabase) throw new WsException('User not found');
-      //* 1.Store user connections
-      this.onlineUsers.set(client.id, {
-        socketId: client.id,
-        username: userFromDatabase.username,
-        userId: user.sub,
-        connectedAt: new Date(),
-      });
+      //* client.data.user is already set by the handshake middleware above.
+      const { userId } = client.data.user as { userId: string };
+      const username = client.data.username as string;
+
+      //* 1.Store presence in Redis (coherent across instances)
+      await this.presenceService.addSocket(userId, client.id);
 
       //* 2.Join user to their personal room
-      client.join(`user:${user.sub}`);
+      client.join(`user:${userId}`);
+
+      //* Cap the connection's lifetime so a revoked user can't hold a socket forever
+      const lifetimeTimer = setTimeout(() => {
+        client.disconnect();
+      }, MAX_SOCKET_LIFETIME_MS);
+      lifetimeTimer.unref?.();
+      this.lifetimeTimers.set(client.id, lifetimeTimer);
 
       //* 3.Send connection confirmation
       client.emit('connected', {
         message: 'Connected to notifications',
-        userId: user.sub,
+        userId,
       });
-      const response = await this.prefService.getUserPreferences(user.sub);
+      const response = await this.prefService.getUserPreferences(userId);
       client.emit('sound_settings', {
         soundEnabled: response.soundEnabled,
         vibrationEnabled: response.vibrationEnabled,
       });
       //* 4.Send initial unread count
-      const unreadCount = await this.notificationsService.getUnreadCount(
-        user.sub,
-      );
+      const unreadCount =
+        await this.notificationsService.getUnreadCount(userId);
       client.emit('unread_count', { count: unreadCount });
 
-      this.logger.log(
-        `🔗 User ${userFromDatabase.username} connected to notifications. Online: ${this.onlineUsers.size}`,
-      );
+      this.logger.log(`🔗 User ${username} connected to notifications`);
     } catch (error) {
       this.logger.error(`Connection error for client ${client.id}:`, error);
       client.disconnect();
     }
   }
   //TODO ================<<<<<<<<<<<<<< HANDLE DISCONNECTIONS >>>>>>>>>>>>===========
-  handleDisconnect(client: Socket) {
+  async handleDisconnect(client: Socket) {
     try {
-      const user = this.onlineUsers.get(client.id);
+      const timer = this.lifetimeTimers.get(client.id);
+      if (timer) {
+        clearTimeout(timer);
+        this.lifetimeTimers.delete(client.id);
+      }
+      const user = client.data.user as { userId: string } | undefined;
       if (user) {
-        this.onlineUsers.delete(client.id);
-        this.logger.log(
-          `🔴 User ${user.username} disconnected. Online: ${this.onlineUsers.size}`,
-        );
+        await this.presenceService.removeSocket(user.userId, client.id);
+        this.logger.log(`🔴 User ${user.userId} disconnected`);
       }
     } catch (error) {
       this.logger.error(`Disconnection error for client ${client.id}`, error);
@@ -179,11 +197,11 @@ export class NotificationsGateway
   ) {
     try {
       //* 1.Get userId from the payload
-      const user = client.data.user as { sub: string };
+      const user = client.data.user as { userId: string };
       //* 2.Update the notification
       const updatedNotification = await this.notificationsService.markAsRead(
         data.notificationId,
-        user.sub,
+        user.userId,
       );
 
       //* 3.Send updated notification back to client
@@ -191,7 +209,7 @@ export class NotificationsGateway
 
       //* 4.Get & Send the notification unread count
       const unreadCount = await this.notificationsService.getUnreadCount(
-        user.sub,
+        user.userId,
       );
       client.emit('unread_count', { count: unreadCount });
     } catch (error) {
@@ -205,8 +223,8 @@ export class NotificationsGateway
   async markAllNotificationsAsRead(@ConnectedSocket() client: Socket) {
     try {
       //* 1.Mark all notifications of a given user as read
-      const user = client.data.user as { sub: string };
-      const result = await this.notificationsService.markAllAsRead(user.sub);
+      const user = client.data.user as { userId: string };
+      const result = await this.notificationsService.markAllAsRead(user.userId);
 
       //* 2.Send Confirmation
       client.emit('mark_all_as_read', {
@@ -225,15 +243,17 @@ export class NotificationsGateway
   }
   //TODO====================== GET ONLINE STATUS ====================
   @SubscribeMessage('get_online_status')
-  handleGetOnlineStatus(
+  async handleGetOnlineStatus(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { userIds: string[] },
   ) {
     try {
-      const onlineStatus = data.userIds.map((userId) => ({
-        userId,
-        isOnline: this.isUserOnline(userId),
-      }));
+      const onlineStatus = await Promise.all(
+        data.userIds.map(async (userId) => ({
+          userId,
+          isOnline: await this.isUserOnline(userId),
+        })),
+      );
       client.emit('online_status', onlineStatus);
     } catch (error) {
       this.logger.error(`Error getting online status:`, error);
@@ -248,8 +268,8 @@ export class NotificationsGateway
   //TODO =============== GET USER PREFERENCES ====================
   @SubscribeMessage('get_muted_users')
   async getUserPreferences(@ConnectedSocket() client: Socket) {
-    const user = client.data.user as { sub: string };
-    const response = await this.prefService.getUserPreferences(user.sub);
+    const user = client.data.user as { userId: string };
+    const response = await this.prefService.getUserPreferences(user.userId);
     return {
       mutedUsers: response.mutedUsers,
     };
@@ -257,8 +277,8 @@ export class NotificationsGateway
   //TODO ================== RESET PREFERENCES ===============
   @SubscribeMessage('reset_notifications')
   async resetNotifications(@ConnectedSocket() client: Socket) {
-    const user = client.data.user as { sub: string };
-    return await this.prefService.resetToDefaults(user.sub);
+    const user = client.data.user as { userId: string };
+    return await this.prefService.resetToDefaults(user.userId);
   }
   //TODO ================ CHECK PREFERENCE TYPE ============
   @SubscribeMessage('check_permission')
@@ -266,38 +286,26 @@ export class NotificationsGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() dto: { type: string },
   ) {
-    const user = client.data.user as { sub: string };
-    return await this.prefService.isNotificationAllowed(user.sub, dto.type);
+    const user = client.data.user as { userId: string };
+    return await this.prefService.isNotificationAllowed(user.userId, dto.type);
   }
   //? ==================== UTILITY METHODS ====================
 
   //* Check if user is online
-  isUserOnline(userId: string): boolean {
-    return Array.from(this.onlineUsers.values()).some(
-      (user) => user.userId === userId,
-    );
+  isUserOnline(userId: string): Promise<boolean> {
+    return this.presenceService.isUserOnline(userId);
   }
 
-  private extractTokenFromHeader(client: Socket): string | undefined {
-    //* 1.Try cookies
-    const cookies = client.handshake.headers.cookie;
-    if (cookies) {
-      const tokenCookie = cookies
-        .split(';')
-        .find((c) => c.trim().startsWith('access_token='));
-      if (tokenCookie) return tokenCookie.split('=')[1];
+  private async consumeTicket(client: Socket): Promise<string | null> {
+    const ticket = client.handshake.auth?.ticket as string | undefined;
+    if (!ticket) return null;
+    const raw = await this.redisService.getdel(`ticket:${ticket}`);
+    if (!raw) return null;
+    try {
+      const { userId } = JSON.parse(raw) as { userId: string };
+      return userId ?? null;
+    } catch {
+      return null;
     }
-    //* 2. Try socket.io auth payload
-    const authToken = client.handshake.auth?.token;
-    if (authToken) {
-      return authToken;
-    }
-
-    //* 3. Try Authorization header
-    const header = client.handshake.headers?.authorization;
-    if (header) {
-      return header;
-    }
-    return undefined;
   }
 }

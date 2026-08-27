@@ -39,6 +39,8 @@ export interface ChatMessage {
   readBy: string[];
   isSending?: boolean;
   isError?: boolean;
+  /** Idempotency key generated on send — used to reconcile the optimistic message with the server echo. */
+  clientMessageId?: string;
 }
 
 export interface MessageReaction {

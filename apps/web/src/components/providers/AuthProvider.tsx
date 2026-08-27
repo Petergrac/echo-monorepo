@@ -5,18 +5,31 @@ import { useAuthStore } from "@/stores/useStore";
 import LeftBarSkeleton from "../layout/LeftBarSkeleton";
 import PostDetailLoader from "../post/post-detail/PostDetailLoader";
 import { useWebSocketStore } from "@/stores/websocket-store";
+import { useChatStore } from "@/stores/chat-store";
 import RightBarSkeleton from "../layout/RightBarSkeleton";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const fetchCurrentUser = useAuthStore((state) => state.fetchCurrentUser);
   const isLoading = useAuthStore((state) => state.isLoading);
-  const setAccessToken = useWebSocketStore((state) => state.setAccessToken);
-  const setChatAccessToken = useWebSocketStore((state) => state.setAccessToken);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const initializeSocket = useWebSocketStore((state) => state.initializeSocket);
+  const initializeChatSocket = useChatStore(
+    (state) => state.initializeChatSocket,
+  );
 
   useEffect(() => {
     //* Fetch user on mount
     fetchCurrentUser();
-  }, [fetchCurrentUser, setAccessToken, setChatAccessToken]);
+  }, [fetchCurrentUser]);
+
+  useEffect(() => {
+    //* Sockets authenticate via a ticket minted from the httpOnly cookie — only
+    //* worth attempting once we know the user is actually logged in.
+    if (isAuthenticated) {
+      initializeSocket();
+      initializeChatSocket();
+    }
+  }, [isAuthenticated, initializeSocket, initializeChatSocket]);
 
   //* 1.Show loading state while checking auth
   if (isLoading) {

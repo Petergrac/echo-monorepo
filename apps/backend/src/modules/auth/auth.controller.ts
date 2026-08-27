@@ -33,6 +33,8 @@ import {
 } from './dto/update-user.dto';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { randomUUID } from 'crypto';
+import { RedisService } from '../../common/redis/redis.service';
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -40,6 +42,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly tokenService: TokenService,
+    private readonly redisService: RedisService,
   ) {}
 
   /**
@@ -339,6 +342,36 @@ export class AuthController {
       console.log(error);
       throw error;
     }
+  }
+
+  /**
+   * Mint a short-lived, single-use WebSocket connection ticket.
+   *
+   * Keeps the JWT out of client JS entirely for socket auth (CLAUDE.md §7): the
+   * client calls this (httpOnly access_token cookie authenticates it), then
+   * hands the opaque ticket to the gateway handshake, which consumes it via
+   * Redis GETDEL so it can never be replayed.
+   */
+  @ApiOperation({
+    summary: 'Mint a WebSocket connection ticket',
+    description:
+      'Issues a random, single-use, 45-second ticket for authenticating the Socket.IO handshake. Requires a valid access_token cookie.',
+  })
+  @ApiResponse({ status: 200, description: 'Ticket minted' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiBearerAuth('access_token')
+  @Throttle({ default: { ttl: 10000, limit: 10 } })
+  @UseGuards(JwtAuthGuard)
+  @Get('ws-ticket')
+  async getWsTicket(@Req() req: Request) {
+    const { userId } = req.user as { userId: string };
+    const ticket = randomUUID();
+    await this.redisService.set(
+      `ticket:${ticket}`,
+      JSON.stringify({ userId }),
+      45,
+    );
+    return { ticket };
   }
 
   /**

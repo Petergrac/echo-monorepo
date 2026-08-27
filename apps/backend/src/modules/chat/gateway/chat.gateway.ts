@@ -1,18 +1,15 @@
-/* eslint-disable @typescript-eslint/no-unsafe-return */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import {
   WebSocketGateway,
   WebSocketServer,
   SubscribeMessage,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  OnGatewayInit,
   MessageBody,
   ConnectedSocket,
-  WsException,
 } from '@nestjs/websockets';
 import { Logger, UsePipes, ValidationPipe } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
-import { JwtService } from '@nestjs/jwt';
 import { ChatService } from '../services/chat.service';
 import { MessagesService } from '../services/message.service';
 import { SendMessageDto } from '../dto/send-message.dto';
@@ -20,10 +17,20 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { User } from '../../auth/entities/user.entity';
 import { Repository } from 'typeorm';
 import { JoinConversationDto } from '../dto/join-conversation.dto';
-import { ConfigService } from '@nestjs/config';
+import { getCorsOrigins } from '../../../common/config/cors-origins';
+import { RedisService } from '../../../common/redis/redis.service';
+import { PresenceService } from '../../../common/redis/presence.service';
+import type { SendMessageAck } from '@echo/shared';
+
+const MAX_SOCKET_LIFETIME_MS = 30 * 60 * 1000;
+
+interface SocketUser {
+  userId: string;
+  username: string;
+}
 
 interface AuthenticatedSocket extends Socket {
-  user: { userId: string; username: string };
+  user: SocketUser;
 }
 
 @UsePipes(
@@ -36,77 +43,107 @@ interface AuthenticatedSocket extends Socket {
 )
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: getCorsOrigins(),
     credentials: true,
   },
   namespace: '/chat',
 })
-export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class ChatGateway
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+{
   @WebSocketServer()
   server: Server;
 
   private readonly logger = new Logger(ChatGateway.name);
-  private readonly userSockets = new Map<string, Set<string>>();
-  private readonly socketUsers = new Map<string, string>();
+  private readonly lifetimeTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(
-    private readonly jwtService: JwtService,
     private readonly chatService: ChatService,
     private readonly messagesService: MessagesService,
-    private readonly configService: ConfigService,
+    private readonly redisService: RedisService,
+    private readonly presenceService: PresenceService,
 
     //*Repositories
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
   ) {}
 
+  //TODO ==================== HANDSHAKE AUTH MIDDLEWARE ====================
+  /**
+   * Runs during the handshake itself, before the client's `connect` event fires —
+   * unlike `handleConnection` (which runs after the client already sees `connect`),
+   * this guarantees `socket.user` is set before any client-emitted event can
+   * possibly arrive. Without this, a client that emits immediately after
+   * `connect` can race ahead of an async `handleConnection` body.
+   */
+  afterInit(server: Server) {
+    server.use((socket: AuthenticatedSocket, next) => {
+      void (async () => {
+        try {
+          const userId = await this.consumeTicket(socket);
+          if (!userId) {
+            next(new Error('Unauthorized'));
+            return;
+          }
+          const user = await this.userRepo.findOne({ where: { id: userId } });
+          if (!user) {
+            next(new Error('Unauthorized'));
+            return;
+          }
+          const socketUser: SocketUser = { userId, username: user.username };
+          socket.data.user = socketUser;
+          socket.user = socketUser;
+          next();
+        } catch (error) {
+          this.logger.error(`WebSocket handshake failed: ${error.message}`);
+          next(new Error('Unauthorized'));
+        }
+      })();
+    });
+  }
+
   //TODO ==================== HANDLE CONNECTION ====================
   async handleConnection(socket: AuthenticatedSocket) {
     try {
-      //* 1.Authenticate socket connection using JWT
-      const token = this.extractTokenFromHeader(socket);
-      if (!token) throw new WsException('Unauthorized');
-      const payload = this.jwtService.verify(token, {
-        secret: this.configService.getOrThrow('JWT_SECRET'),
-      });
-      //* 2.Fetch the user from the database
-      const user = await this.userRepo.findOne({
-        where: {
-          id: payload.sub,
-        },
-      });
-      if (!user) {
-        socket.disconnect();
-        return;
-      }
-      socket.user = { userId: payload.sub, username: user.username };
+      //* socket.user is already set by the handshake middleware above.
 
-      //* 3.Store socket connection
-      this.addUserSocket(socket.user.userId, socket.id);
+      //* 1.Store presence in Redis (coherent across instances)
+      await this.presenceService.addSocket(socket.user.userId, socket.id);
 
-      //* 4.Join user to their personal room for direct notifications
+      //* 2.Join user to their personal room for direct notifications
       socket.join(`user:${socket.user.userId}`);
+
+      //* 3.Cap the connection's lifetime so a revoked user can't hold a socket forever
+      const lifetimeTimer = setTimeout(() => {
+        socket.disconnect();
+      }, MAX_SOCKET_LIFETIME_MS);
+      lifetimeTimer.unref?.();
+      this.lifetimeTimers.set(socket.id, lifetimeTimer);
 
       this.logger.log(
         `User ${socket.user.username} connected with socket ${socket.id} 👏👏`,
       );
 
-      //* 5.Notify user of successful connection
+      //* 4.Notify user of successful connection
       socket.emit('connected', {
         message: 'Connected to chat',
         userId: socket.user.userId,
       });
     } catch (error) {
       this.logger.error(`WebSocket connection failed: ${error.message}`);
-      console.log(error);
       socket.disconnect();
     }
   }
 
   //TODO ==================== HANDLE DISCONNECTION ====================
-  handleDisconnect(socket: AuthenticatedSocket) {
+  async handleDisconnect(socket: AuthenticatedSocket) {
+    const timer = this.lifetimeTimers.get(socket.id);
+    if (timer) {
+      clearTimeout(timer);
+      this.lifetimeTimers.delete(socket.id);
+    }
     if (socket.user) {
-      this.removeUserSocket(socket.user.userId, socket.id);
+      await this.presenceService.removeSocket(socket.user.userId, socket.id);
       this.logger.log(`User ${socket.user.userId} disconnected`);
     }
   }
@@ -157,14 +194,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async handleSendMessage(
     @ConnectedSocket() socket: AuthenticatedSocket,
     @MessageBody() data: { conversationId: string; message: SendMessageDto },
-  ) {
+  ): Promise<SendMessageAck> {
     try {
-      //* 1.Save message to database
-      const message = await this.messagesService.sendMessage(
-        data.conversationId,
-        socket.user.userId,
-        data.message,
-      );
+      //* 1.Save message to database (idempotent on clientMessageId)
+      const { message, recipientUnreadCounts } =
+        await this.messagesService.sendMessage(
+          data.conversationId,
+          socket.user.userId,
+          data.message,
+        );
+
       //* 2.Get conversation participants
       const conversation = await this.chatService.getConversation(
         data.conversationId,
@@ -183,7 +222,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         });
       //* 4.Notify participants who are not in the conversation room
       for (const participantId of participantIds) {
-        const isInRoom = this.isUserInConversationRoom(
+        const isInRoom = await this.isUserInConversationRoom(
           participantId,
           data.conversationId,
         );
@@ -191,7 +230,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           this.server.to(`user:${participantId}`).emit('message_notification', {
             conversationId: data.conversationId,
             message: message,
-            unreadCount: 1,
+            unreadCount: recipientUnreadCounts[participantId] ?? 1,
           });
         }
       }
@@ -199,10 +238,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.logger.log(
         `Message sent in conversation ${data.conversationId} by user ${socket.user.userId}`,
       );
+
+      return {
+        id: message.id,
+        clientMessageId: data.message.clientMessageId,
+        status: message.status,
+        createdAt: message.createdAt,
+      };
     } catch (error) {
-      console.log(error);
       this.logger.error(`Error sending message: ${error.message}`);
-      socket.emit('error', { message: 'Failed to send message' });
+      return { error: 'Failed to send message' };
     }
   }
 
@@ -235,17 +280,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   //TODO ==================== ONLINE STATUS ====================
   @SubscribeMessage('get_online_users')
-  handleGetOnlineUsers(@ConnectedSocket() socket: AuthenticatedSocket) {
-    const onlineUsers = this.getOnlineUsers();
+  async handleGetOnlineUsers(@ConnectedSocket() socket: AuthenticatedSocket) {
+    const onlineUsers = await this.presenceService.getOnlineUserIds();
     socket.emit('online_users', { onlineUsers: onlineUsers });
   }
   //TODO ==================== IS USER ONLINE ====================
   @SubscribeMessage('is_user_online')
-  handleIsUserOnline(
+  async handleIsUserOnline(
     @ConnectedSocket() socket: AuthenticatedSocket,
     @MessageBody() data: { userId: string },
   ) {
-    const isOnline = this.isUserOnline(data.userId);
+    const isOnline = await this.presenceService.isUserOnline(data.userId);
     socket.emit('user_online_status', {
       userId: data.userId,
       isOnline: isOnline,
@@ -321,81 +366,29 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   //? ==================== UTILITY METHODS ====================
 
-  private addUserSocket(userId: string, socketId: string) {
-    //* 1.Add to user's socket set
-    if (!this.userSockets.has(userId)) {
-      this.userSockets.set(userId, new Set()); //* 1.1Create a new set if user is unavailable
-    }
-    this.userSockets.get(userId)!.add(socketId);
-    //* 2.Add to socket-user mapping
-    this.socketUsers.set(socketId, userId);
-  }
-
-  private removeUserSocket(userId: string, socketId: string) {
-    //* Delete user sockets or the id
-    const userSockets = this.userSockets.get(userId);
-    if (userSockets) {
-      userSockets.delete(socketId);
-      if (userSockets.size === 0) {
-        this.userSockets.delete(userId);
-      }
-    }
-    this.socketUsers.delete(socketId);
-  }
-
-  private isUserInConversationRoom(
+  /** Cross-instance aware — uses the Redis adapter's fetchSockets rather than a local room map. */
+  private async isUserInConversationRoom(
     userId: string,
     conversationId: string,
-  ): boolean {
-    const userSocket = this.userSockets.get(userId);
-    if (!userSocket?.size) return false;
-
-    const conversationRoom = `conversation:${conversationId}`;
-
-    //* 1.Single responsibility: Check if ANY socket is in room
-    return Array.from(userSocket).some((socketId) =>
-      this.isSocketInRoom(socketId, conversationRoom),
+  ): Promise<boolean> {
+    const sockets = await this.server
+      .in(`conversation:${conversationId}`)
+      .fetchSockets();
+    return sockets.some(
+      (s) => (s.data as { user?: SocketUser }).user?.userId === userId,
     );
   }
 
-  private isSocketInRoom(socketId: string, room: string): boolean {
-    const adapter = (this.server as any).adapter;
-    const roomMembers = adapter?.rooms?.get(room);
-    return roomMembers?.has(socketId) ?? false;
-  }
-
-  //* Get online status of users
-  private getOnlineUsers(): string[] {
-    return Array.from(this.userSockets.keys());
-  }
-
-  //* Check if user is online
-  private isUserOnline(userId: string): boolean {
-    return (
-      this.userSockets.has(userId) && this.userSockets.get(userId)!.size > 0
-    );
-  }
-  private extractTokenFromHeader(client: Socket): string | undefined {
-    //* 1.Try cookies
-    const cookies = client.handshake.headers.cookie;
-    if (cookies) {
-      const tokenCookie = cookies
-        .split(';')
-        .find((c) => c.trim().startsWith('access_token='));
-      if (tokenCookie)
-        return tokenCookie.substring(tokenCookie.indexOf('=') + 1);
+  private async consumeTicket(socket: Socket): Promise<string | null> {
+    const ticket = socket.handshake.auth?.ticket as string | undefined;
+    if (!ticket) return null;
+    const raw = await this.redisService.getdel(`ticket:${ticket}`);
+    if (!raw) return null;
+    try {
+      const { userId } = JSON.parse(raw) as { userId: string };
+      return userId ?? null;
+    } catch {
+      return null;
     }
-    //* 2. Try socket.io auth payload
-    const authToken = client.handshake.auth?.token as string;
-    if (authToken) {
-      return authToken;
-    }
-
-    //* 3. Try Authorization header
-    const header = client.handshake.headers?.authorization;
-    if (header) {
-      return header;
-    }
-    return undefined;
   }
 }

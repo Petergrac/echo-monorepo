@@ -20,6 +20,7 @@ import { SearchModule } from './modules/search/search.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
 import { SentryGlobalFilter, SentryModule } from '@sentry/nestjs/setup';
+import { RedisModule } from './common/redis/redis.module';
 
 @Module({
   imports: [
@@ -82,6 +83,7 @@ import { SentryGlobalFilter, SentryModule } from '@sentry/nestjs/setup';
       inject: [ConfigService],
     }),
     ScheduleModule.forRoot(),
+    RedisModule,
     CommonModule,
     AuthModule,
     PostsModule,

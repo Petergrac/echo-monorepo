@@ -1,7 +1,5 @@
 "use client";
 import { Switch } from "@/components/ui/switch";
-import { useChatStore } from "@/stores/chat-store";
-import { useWebSocketStore } from "@/stores/websocket-store";
 import axios from "axios";
 import {
   SmartphoneChargingIcon,
@@ -22,8 +20,6 @@ const LoginPage = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const { setAccessToken } = useWebSocketStore();
-  const { setChatAccessToken } = useChatStore();
 
   //* Use router instead of redirect
   const router = useRouter();
@@ -57,7 +53,7 @@ const LoginPage = () => {
       if (email.includes("@")) {
         isEmail = true;
       }
-      const { data } = await axios.post(
+      await axios.post(
         "api/backend/auth/login",
         isEmail
           ? {
@@ -66,9 +62,6 @@ const LoginPage = () => {
             }
           : { username: email, password },
       );
-      const accessToken = data.access_token;
-      setAccessToken(accessToken);
-      setChatAccessToken(accessToken);
       router.push("/feed");
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {

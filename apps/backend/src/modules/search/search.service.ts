@@ -347,7 +347,7 @@ export class SearchService {
         .andWhere('mutualFollows.followerId = :userId', { userId })
         .andWhere('user.deletedAt IS NULL')
         .andWhere(
-          'user.id NOT IN (SELECT "followingId" FROM follows WHERE "followerId" = :userId AND "deletedAt" IS NULL)',
+          'user.id NOT IN (SELECT "following_id" FROM follows WHERE "follower_id" = :userId AND "deleted_at" IS NULL)',
           { userId },
         )
         .groupBy('user.id')

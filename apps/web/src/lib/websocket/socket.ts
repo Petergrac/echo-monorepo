@@ -3,6 +3,7 @@ import type {
   NotificationServerToClientEvents,
 } from "@echo/shared";
 import { io, Socket } from "socket.io-client";
+import { fetchWsTicket } from "./ticket";
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3000";
 
@@ -16,17 +17,22 @@ let socket: Socket | null = null;
 export type WebSocketEventMap = NotificationClientToServerEvents &
   NotificationServerToClientEvents;
 
-//* 1.Initialize socket with auth
-export const initializeSocket = (accessToken: string): Socket => {
+//* 1.Initialize socket — authenticates with a fresh single-use ticket on every
+//*   connect/reconnect attempt, never a client-held JWT.
+export const initializeSocket = (): Socket => {
   if (socket?.connected) {
     return socket;
   }
 
   socket = io(WS_URL, {
     withCredentials: true,
-    transports: ["websocket", "polling"],
-    auth: {
-      token: accessToken,
+    transports: ["websocket"],
+    auth: async (cb) => {
+      try {
+        cb({ ticket: await fetchWsTicket() });
+      } catch {
+        cb({});
+      }
     },
     reconnection: true,
     reconnectionAttempts: 5,

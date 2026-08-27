@@ -177,9 +177,9 @@ export class ChatService {
         `
       EXISTS (
         SELECT 1 FROM conversation_participant cp
-        WHERE cp."conversationId" = conversation.id
-        AND cp."userId" = :userId
-        AND cp."isActive" = true
+        WHERE cp."conversation_id" = conversation.id
+        AND cp."user_id" = :userId
+        AND cp."is_active" = true
       )
     `,
       )

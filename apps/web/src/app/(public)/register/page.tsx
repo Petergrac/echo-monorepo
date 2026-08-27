@@ -16,8 +16,6 @@ import {
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useWebSocketStore } from "@/stores/websocket-store";
-import { useChatStore } from "@/stores/chat-store";
 import { toast } from "sonner";
 
 const errorMap: Record<
@@ -98,8 +96,6 @@ const SignUpPage = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState("");
-  const { setAccessToken } = useWebSocketStore();
-  const { setChatAccessToken } = useChatStore();
 
   useEffect(() => {
     setIsClient(true);
@@ -124,13 +120,9 @@ const SignUpPage = () => {
     });
 
     try {
-      const { data } = await api.post("/auth/signup", {
+      await api.post("/auth/signup", {
         ...userDetails,
       });
-      const accessToken = data.access_token;
-
-      setAccessToken(accessToken);
-      setChatAccessToken(accessToken);
       // Redirect on success
       router.push("/login?signup=success");
     } catch (error: any) {

@@ -2,8 +2,10 @@ import type {
   ChatClientToServerEvents,
   ChatServerToClientEvents,
   SendMessage,
+  SendMessageAck,
 } from "@echo/shared";
 import { io, Socket } from "socket.io-client";
+import { fetchWsTicket } from "./ticket";
 
 const CHAT_WS_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3000";
 
@@ -15,18 +17,25 @@ let chatSocket: Socket | null = null;
 export type ChatWebSocketEventMap = ChatClientToServerEvents &
   ChatServerToClientEvents;
 
-//* 1. Initialize chat socket
-export const initializeChatSocket = (accessToken: string): Socket => {
+const SEND_MESSAGE_ACK_TIMEOUT_MS = 10_000;
+
+//* 1. Initialize chat socket — authenticates with a fresh single-use ticket on
+//*   every connect/reconnect attempt, never a client-held JWT.
+export const initializeChatSocket = (): Socket => {
   if (chatSocket?.connected) {
     return chatSocket;
   }
 
   chatSocket = io(`${CHAT_WS_URL}/chat`, {
     withCredentials: true,
-    auth: {
-      token: accessToken,
+    auth: async (cb) => {
+      try {
+        cb({ ticket: await fetchWsTicket() });
+      } catch {
+        cb({});
+      }
     },
-    transports: ["websocket", "polling"],
+    transports: ["websocket"],
     reconnection: true,
     reconnectionAttempts: 5,
     reconnectionDelay: 1000,
@@ -68,12 +77,31 @@ export const leaveConversationRoom = (conversationId: string): void => {
   emitChatEvent("leave_conversation", { conversationId });
 };
 
-//* 7. Send message
+//* 7. Send message — acknowledged: the server persists then acks via the
+//*    socket.io callback, so the caller knows sent/failed instead of guessing.
 export const sendChatMessage = (
   conversationId: string,
   message: SendMessage,
-): void => {
-  emitChatEvent("send_message", { conversationId, message });
+): Promise<SendMessageAck> => {
+  return new Promise((resolve, reject) => {
+    if (!chatSocket?.connected) {
+      reject(new Error("Chat socket not connected"));
+      return;
+    }
+
+    const timeout = setTimeout(() => {
+      reject(new Error("Timed out waiting for send_message ack"));
+    }, SEND_MESSAGE_ACK_TIMEOUT_MS);
+
+    chatSocket.emit(
+      "send_message",
+      { conversationId, message },
+      (ack: SendMessageAck) => {
+        clearTimeout(timeout);
+        resolve(ack);
+      },
+    );
+  });
 };
 
 //* 8. Typing indicators

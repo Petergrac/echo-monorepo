@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import './instruments';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
@@ -11,6 +12,8 @@ import { writeFileSync } from 'fs';
 import { join } from 'path';
 import { swaggerOptions } from './swagger.config';
 import { getLoggerConfig } from './logger.config';
+import { getCorsOrigins } from './common/config/cors-origins';
+import { RedisIoAdapter } from './common/redis/redis-io.adapter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -29,22 +32,19 @@ async function bootstrap() {
    */
   app.use(helmet());
   app.use(cookieParser());
-  const corsOrigins = (
-    process.env.CORS_ORIGINS ??
-    process.env.FRONTEND_URL ??
-    ''
-  )
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-  if (process.env.SENTRY_DNS) {
-    corsOrigins.push('https://sentry.io');
-  }
   app.enableCors({
-    origin: corsOrigins,
+    origin: getCorsOrigins(),
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
     credentials: true,
   });
+
+  /**
+   * TODO==================  REDIS SOCKET.IO ADAPTER =============
+   * Lets Socket.IO broadcasts/rooms work across N backend instances.
+   */
+  const redisIoAdapter = new RedisIoAdapter(app);
+  redisIoAdapter.connectToRedis();
+  app.useWebSocketAdapter(redisIoAdapter);
 
   /**
    * TODO==================  PINO OPTIONS & MIDDLEWARE =============

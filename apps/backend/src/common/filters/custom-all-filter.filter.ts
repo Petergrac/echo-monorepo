@@ -4,11 +4,14 @@ import {
   ArgumentsHost,
   HttpException,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
+  private readonly logger = new Logger(AllExceptionsFilter.name);
+
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
@@ -40,7 +43,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
       });
     }
 
-    //* 4.Handle unknown errors
+    //* 4.Handle unknown errors — these are bugs, not client mistakes, so they must
+    //*   be observable server-side even though the client only gets a generic 500.
+    const stack = exception instanceof Error ? exception.stack : exception;
+    this.logger.error(
+      `Unhandled exception on ${request.method} ${request.url}`,
+      stack,
+    );
+
     response.status(status).json({
       timestamp: new Date().toISOString(),
       path: request.url,

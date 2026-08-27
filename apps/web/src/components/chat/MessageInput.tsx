@@ -3,19 +3,16 @@ import { Button } from "@/components/ui/button";
 import { Link, Paperclip, Send, X } from "lucide-react";
 import { useChat } from "@/lib/hooks/useChat";
 import { ChatMessage } from "@/types/chat";
+import type { EditMessageState } from "@echo/shared";
 import AutoResizeTextarea from "../post/create-post/AutoResizeTextArea";
 
 interface MessageInputProps {
   conversationId: string;
+  /** Current edit target's content — null when not editing. */
   editMessage: string | null;
   onSend: (content: string, file?: File) => void;
   replyTo: ChatMessage | null;
-  setEditMessage: Dispatch<
-    SetStateAction<{
-      content: string;
-      messageId: string;
-    } | null>
-  >;
+  setEditMessage: Dispatch<SetStateAction<EditMessageState>>;
   onCancelReply?: () => void;
 }
 

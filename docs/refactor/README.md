@@ -76,7 +76,7 @@ Each phase doc uses task checkboxes:
 | 1 Shared contract | `[x]` |
 | 2 Database rewrite | `[x]` |
 | 3 Media uploads | `[x]` (core signed-upload rework + non-destructive image editing MVP done; "apply permanently" and reply/video editing intentionally out of scope) |
-| 4 Real-time & scale | `[ ]` |
+| 4 Real-time & scale | `[x]` (live-verified against `docker compose up`: cross-instance delivery, idempotent retry, ticket auth, matching online-users, CORS — see phase doc's Implementation status) |
 | 5 Posts, feed & features | `[ ]` |
 | 6 Web BFF & Server Components | `[ ]` |
 | 7 Performance & Scale | `[ ]` |

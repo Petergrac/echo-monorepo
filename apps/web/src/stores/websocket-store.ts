@@ -13,12 +13,10 @@ export interface WebSocketState {
   onlineUsers: Map<string, boolean>;
   notifications: Notification[];
   unreadCount: number;
-  accessToken: string;
   soundEnabled: boolean;
   vibrationEnabled: boolean;
 
   //* Actions
-  setAccessToken: (token: string) => void;
   initializeSocket: () => void;
   disconnectSocket: () => void;
   markAsRead: (notificationId: string) => void;
@@ -41,22 +39,10 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
   onlineUsers: new Map(),
   notifications: [],
   unreadCount: 0,
-  accessToken: "",
   soundEnabled: true,
   vibrationEnabled: true,
 
   //* Actions
-  setAccessToken: (accessToken: string) => {
-    set({ accessToken });
-    const { socket } = get();
-    if (socket) {
-      if (socket.connected) socket.disconnect();
-      socket.auth = { token: accessToken };
-      socket.connect();
-    } else {
-      get().initializeSocket();
-    }
-  },
   setSoundSettings: (soundEnabled: boolean, vibrationEnabled: boolean) => {
     set({ soundEnabled, vibrationEnabled });
   },
@@ -66,9 +52,7 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
     if (currentSocket?.connected) {
       return;
     }
-    const accessToken = get().accessToken;
-    if (!accessToken) return;
-    const socket = initializeSocket(accessToken);
+    const socket = initializeSocket();
 
     //* Connection events
     socket.on("connect", () => {

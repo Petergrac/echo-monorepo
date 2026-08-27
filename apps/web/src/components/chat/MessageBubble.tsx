@@ -18,17 +18,14 @@ import {
 import { useDeleteMessage } from "@/lib/hooks/api/chat";
 import Link from "next/link";
 import { AudioPlayer } from "./AudioPlayer";
+import type { EditMessageState } from "@echo/shared";
 
 interface MessageBubbleProps {
   message: ChatMessage;
   isOwn: boolean;
   setReplyToMessage?: Dispatch<SetStateAction<ChatMessage | null>>;
-  editMessage: Dispatch<
-    SetStateAction<{
-      content: string;
-      messageId: string;
-    } | null>
-  >;
+  /** Starts editing this message — was confusingly also named `editMessage` (FE-3). */
+  onStartEdit: Dispatch<SetStateAction<EditMessageState>>;
   showAvatar: boolean;
 }
 
@@ -37,9 +34,9 @@ export function MessageBubble({
   isOwn,
   showAvatar,
   setReplyToMessage,
-  editMessage,
+  onStartEdit,
 }: MessageBubbleProps) {
-  const { addReaction } = useChat();
+  const { addReaction, retryMessage } = useChat();
   const deleteMessage = useDeleteMessage(message.conversationId);
   const [previewImage, setPreviewImage] = useState(false);
 
@@ -180,7 +177,18 @@ export function MessageBubble({
             <span className="text-xs opacity-70">
               {format(new Date(message.createdAt), "HH:mm")}
               {message.isSending && " • Sending..."}
-              {message.isError && " • Failed"}
+              {message.isError && (
+                <>
+                  {" • "}
+                  <button
+                    type="button"
+                    className="underline hover:no-underline"
+                    onClick={() => retryMessage(message.conversationId, message.id)}
+                  >
+                    Failed · Retry
+                  </button>
+                </>
+              )}
             </span>
             <div className="flex items-center gap-1">
               {message.reactions?.map((reaction, index) => (
@@ -245,7 +253,7 @@ export function MessageBubble({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() =>
-                    editMessage({
+                    onStartEdit({
                       content: message.content,
                       messageId: message.id,
                     })

@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
+  //* Slim, self-contained runtime output for the production Docker image
+  output: "standalone",
   images: {
     remotePatterns: [
       {

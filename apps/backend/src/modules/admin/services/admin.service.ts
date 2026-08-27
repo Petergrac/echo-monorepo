@@ -226,9 +226,9 @@ export class AdminService {
       //* 2.Apply SEARCH filters
       if (filters.search) {
         queryBuilder = queryBuilder.andWhere(
-          `(user.username ILIKE :search 
-          OR user."firstName" ILIKE :search 
-          OR user."lastName" ILIKE :search 
+          `(user.username ILIKE :search
+          OR user.firstName ILIKE :search
+          OR user.lastName ILIKE :search
           OR user.email ILIKE :search)`,
           { search: `%${filters.search}%` },
         );

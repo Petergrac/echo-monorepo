@@ -1,6 +1,4 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useChatStore } from "@/stores/chat-store";
-import { useWebSocketStore } from "@/stores/websocket-store";
 import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
 
 //* 1.Create axios instance
@@ -74,14 +72,9 @@ api.interceptors.response.use(
     isRefreshing = true;
 
     try {
-      //* 4.6 Try to refresh tokens
-      const { data } = await api.get("/auth/refresh");
-      const accessToken = data.access_token;
-      const { setChatAccessToken } = useChatStore.getState();
-      const { setAccessToken } = useWebSocketStore.getState();
-
-      setAccessToken(accessToken);
-      setChatAccessToken(accessToken);
+      //* 4.6 Try to refresh tokens — re-sets the httpOnly cookies; sockets pick
+      //* up the new session by minting a fresh ticket on their next reconnect.
+      await api.get("/auth/refresh");
       //* 4.7 Refresh succeeded, retry original request
       const response = await api(originalRequest);
 

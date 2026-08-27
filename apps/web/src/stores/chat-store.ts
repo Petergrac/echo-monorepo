@@ -37,10 +37,8 @@ interface ChatState {
   messages: Map<string, ChatMessage[]>; // conversationId -> messages
   typingUsers: Map<string, UserTyping[]>; // conversationId -> typing users
   onlineUsers: Set<string>;
-  accessToken: string;
 
   //* Actions
-  setChatAccessToken: (token: string) => void;
   initializeChatSocket: () => void;
   disconnectSocket: () => void;
 
@@ -88,10 +86,43 @@ interface ChatState {
     },
     replyTo: ChatMessage | null,
   ) => void;
+  retryMessage: (conversationId: string, messageId: string) => void;
   startTyping: (conversationId: string) => void;
   stopTyping: (conversationId: string) => void;
   addReaction: (messageId: string, emoji: string) => void;
   markMessagesRead: (conversationId: string, messageIds: string[]) => void;
+}
+
+/** Emits send_message and awaits its ack, marking the optimistic message failed on error/timeout. */
+async function performSend(
+  get: () => ChatState,
+  conversationId: string,
+  clientMessageId: string,
+  content: string,
+  type: ChatType,
+  replyToId: string | undefined,
+) {
+  try {
+    const ack = await sendChatMessage(conversationId, {
+      content,
+      type: type as MessageType,
+      replyToId,
+      clientMessageId,
+    });
+    if ("error" in ack) {
+      get().updateMessage(conversationId, clientMessageId, {
+        isError: true,
+        isSending: false,
+      });
+    }
+    //* On success the sender's own socket also receives the `new_message` echo
+    //* (it's a room member), which reconciles the optimistic entry by clientMessageId.
+  } catch {
+    get().updateMessage(conversationId, clientMessageId, {
+      isError: true,
+      isSending: false,
+    });
+  }
 }
 
 export const useChatStore = create<ChatState>((set, get) => ({
@@ -103,29 +134,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messages: new Map(),
   typingUsers: new Map(),
   onlineUsers: new Set(),
-  accessToken: "",
 
   //* Actions
-  setChatAccessToken: (accessToken: string) => {
-    set({ accessToken });
-    const { socket } = get();
-    if (socket) {
-      if (socket.connected) socket.disconnect();
-      socket.auth = { token: accessToken };
-      socket.connect();
-    } else {
-      get().initializeChatSocket();
-    }
-  },
-
   initializeChatSocket: () => {
     const currentSocket = get().socket;
-    const accessToken = get().accessToken;
     if (currentSocket?.connected) {
       return;
     }
 
-    const socket = initializeChatSocket(accessToken);
+    const socket = initializeChatSocket();
 
     //* Connection events
     socket.on("connect", () => {
@@ -189,11 +206,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
     });
 
-    socket.on("message_notification", (data: { message: ChatMessage }) => {
-      toast.info("New message", {
-        description: `${data.message.sender.username}: ${data.message.content.substring(0, 50)}...`,
-      });
-    });
+    socket.on(
+      "message_notification",
+      (data: {
+        conversationId: string;
+        message: ChatMessage;
+        unreadCount: number;
+      }) => {
+        set(
+          produce((state: ChatState) => {
+            const index = state.conversations.findIndex(
+              (c) => c.id === data.conversationId,
+            );
+            if (index > -1) {
+              state.conversations[index].unreadCount = data.unreadCount;
+            }
+          }),
+        );
+        toast.info("New message", {
+          description: `${data.message.sender.username}: ${data.message.content.substring(0, 50)}...`,
+        });
+      },
+    );
 
     socket.on("user_typing", (data) => {
       get().setTyping(
@@ -375,13 +409,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
         const messages = state.messages.get(conversationId)!;
 
-        //* Find if there is an optimistic message that matches this new real message
-        const optimisticIndex = messages.findIndex(
-          (m) =>
-            m.isSending &&
-            m.content === message.content &&
-            m.sender.id === message.sender.id,
-        );
+        //* Reconcile by clientMessageId — the server echoes it back, so this
+        //* works even for two rapid identical messages from the same sender.
+        const optimisticIndex = message.clientMessageId
+          ? messages.findIndex(
+              (m) => m.clientMessageId === message.clientMessageId,
+            )
+          : -1;
 
         if (optimisticIndex > -1) {
           //* REPLACE the optimistic message with the real one from the server
@@ -512,17 +546,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
     sender,
     replyTo,
   ) => {
-    const tempId = `temp-${Date.now()}`;
-    console.log("Sending message:", {
-      conversationId,
-      content,
-      type,
-      sender,
-      replyTo,
-    });
+    //* Idempotency key — reused on retry so a duplicate send never creates two messages.
+    const clientMessageId = crypto.randomUUID();
+
     //* Optimistic update
     get().addMessage(conversationId, {
-      id: tempId,
+      id: clientMessageId,
+      clientMessageId,
       content,
       type: type,
       status: "sent",
@@ -540,28 +570,35 @@ export const useChatStore = create<ChatState>((set, get) => ({
       isSending: true,
     });
 
-    const replyToId = replyTo ? replyTo.id : undefined;
-    //* Send via socket — ChatType and MessageType share the same runtime string values.
-    sendChatMessage(conversationId, {
+    void performSend(
+      get,
+      conversationId,
+      clientMessageId,
       content,
-      type: type as MessageType,
-      replyToId,
+      type,
+      replyTo?.id,
+    );
+  },
+
+  retryMessage: (conversationId, messageId) => {
+    const message = get()
+      .messages.get(conversationId)
+      ?.find((m) => m.id === messageId);
+    if (!message?.clientMessageId) return;
+
+    get().updateMessage(conversationId, messageId, {
+      isError: false,
+      isSending: true,
     });
 
-    //* Update status after 5 seconds if still sending
-    setTimeout(() => {
-      const currentMessages = get().messages.get(conversationId);
-      //* Look for the specific temporary ID
-      const tempMessage = currentMessages?.find((m) => m.id === tempId);
-
-      //* If it still exists AND still has isSending, it means addMessage never replaced it
-      if (tempMessage && tempMessage.isSending) {
-        get().updateMessage(conversationId, tempId, {
-          isError: true,
-          isSending: false,
-        });
-      }
-    }, 20000);
+    void performSend(
+      get,
+      conversationId,
+      message.clientMessageId,
+      message.content,
+      message.type,
+      message.replyTo?.id,
+    );
   },
 
   startTyping: (conversationId) => {

@@ -68,7 +68,12 @@ export class ChatController {
     @Body() body: SendMessageDto,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    return this.messagesService.sendMessage(conversationId, userId, body);
+    const { message } = await this.messagesService.sendMessage(
+      conversationId,
+      userId,
+      body,
+    );
+    return message;
   }
   @Patch('conversations/:id')
   async updateConversation(

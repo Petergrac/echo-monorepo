@@ -23,6 +23,10 @@ export interface MessageMetadata {
 @Index(['conversation', 'createdAt', 'id']) //? For keyset pagination (Phase 5)
 @Index(['sender', 'createdAt']) //? For user's sent messages
 @Index(['conversation', 'status']) //? For status tracking
+@Index(['senderId', 'clientMessageId'], {
+  unique: true,
+  where: '"client_message_id" IS NOT NULL',
+}) //? Idempotency: a retried send with the same client key never inserts twice
 export class Message extends CoreEntity {
   @Column('text')
   content: string;
@@ -54,6 +58,10 @@ export class Message extends CoreEntity {
 
   @Column()
   senderId: string;
+
+  //? Client-generated idempotency key (see the unique index above)
+  @Column({ type: 'varchar', nullable: true })
+  clientMessageId: string | null;
 
   //? Reply functionality
   @ManyToOne(() => Message, { nullable: true, onDelete: 'SET NULL' })

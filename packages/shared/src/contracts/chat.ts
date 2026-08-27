@@ -39,11 +39,15 @@ export interface MessageDto {
   reactions: ReactionDto[];
   readReceipts: ReadReceiptDto[];
   metadata?: Record<string, unknown>;
+  clientMessageId?: string;
   createdAt: string;
   updatedAt: string;
   deletedForUserAt?: string;
   deletedForUserId?: string;
 }
+
+/** Current edit target for the message composer — one shared shape (fixes FE-3). */
+export type EditMessageState = { messageId: string; content: string } | null;
 
 export interface ParticipantDto {
   id: string;
@@ -77,9 +81,16 @@ export const sendMessageSchema = z.object({
   type: z.nativeEnum(MessageType).optional(),
   replyToId: z.string().optional(),
   media: z.object({ publicId: z.string() }).optional(),
+  /** Client-generated idempotency key — retries/reconnects safely dedupe on this. */
+  clientMessageId: z.string().uuid(),
 });
 
 export type SendMessage = z.infer<typeof sendMessageSchema>;
+
+/** Ack payload for the `send_message` socket.io callback (WS-5/WS-6). */
+export type SendMessageAck =
+  | { id: string; clientMessageId?: string; status: MessageStatus; createdAt: string }
+  | { error: string };
 
 export const createConversationSchema = z.object({
   type: z.nativeEnum(ConversationType),
@@ -94,6 +105,7 @@ export type CreateConversation = z.infer<typeof createConversationSchema>;
 export interface ChatClientToServerEvents {
   join_conversation: { conversationId: string };
   leave_conversation: { conversationId: string };
+  /** Acknowledged — the server persists then acks via the socket.io callback (see SendMessageAck). */
   send_message: { conversationId: string; message: SendMessage };
   typing_start: { conversationId: string };
   typing_stop: { conversationId: string };

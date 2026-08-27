@@ -55,5 +55,6 @@ export function mapMessage(api: ApiMessage): ChatMessage {
     })) ?? [],
     readBy: api.readReceipts?.map((r) => r.userId) ?? [],
     replyTo: api.replyTo ? mapMessage(api.replyTo) : null,
+    clientMessageId: api.clientMessageId,
   };
 }

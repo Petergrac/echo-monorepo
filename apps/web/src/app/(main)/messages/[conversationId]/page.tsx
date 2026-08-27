@@ -32,6 +32,7 @@ import InfiniteScrollTrigger from "@/components/shared/infiniteScrollTrigger";
 import { useCurrentUser } from "@/stores/useStore";
 import { useChatStore } from "@/stores/chat-store";
 import { ChatMessage } from "@/types/chat";
+import type { EditMessageState } from "@echo/shared";
 
 export default function ConversationPage() {
   const params = useParams();
@@ -65,10 +66,7 @@ export default function ConversationPage() {
     useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
-  const [editMessage, setEditMessage] = useState<{
-    content: string;
-    messageId: string;
-  } | null>(null);
+  const [editMessage, setEditMessage] = useState<EditMessageState>(null);
   const [replyToMessage, setReplyToMessage] = useState<ChatMessage | null>(null);
   const editMessageMutation = useEditMessage(conversationId);
 
@@ -293,7 +291,7 @@ export default function ConversationPage() {
                 <MessageBubble
                   key={message.id}
                   message={message}
-                  editMessage={setEditMessage}
+                  onStartEdit={setEditMessage}
                   setReplyToMessage={setReplyToMessage}
                   isOwn={message.sender.id === user?.id}
                   showAvatar={showAvatar}

@@ -61,4 +61,12 @@ export class SendMessageDto {
   @ValidateNested()
   @Type(() => MediaPublicIdDto)
   media?: MediaPublicIdDto;
+
+  @ApiPropertyOptional({
+    description:
+      'Client-generated idempotency key (uuid) — a retried send with the same key never creates a duplicate message. Required on the socket path; optional on the HTTP fallback.',
+  })
+  @IsString()
+  @IsOptional()
+  clientMessageId?: string;
 }

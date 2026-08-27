@@ -43,6 +43,15 @@ export interface PaginatedMessages {
   pagination: PageMeta;
 }
 
+export interface SendMessageResult {
+  message: MessageResponseDto;
+  /** Real per-recipient unread count, keyed by userId — no more hardcoded "1". */
+  recipientUnreadCounts: Record<string, number>;
+}
+
+/** Postgres unique_violation error code. */
+const UNIQUE_VIOLATION = '23505';
+
 @Injectable()
 export class MessagesService {
   private readonly logger = new Logger(MessagesService.name);
@@ -67,7 +76,18 @@ export class MessagesService {
     conversationId: string,
     senderId: string,
     sendDto: SendMessageDto,
-  ): Promise<MessageResponseDto | null> {
+  ): Promise<SendMessageResult> {
+    //* 0. Idempotent replay: a retried send with the same clientMessageId returns
+    //*    the message that was already persisted instead of inserting a duplicate.
+    if (sendDto.clientMessageId) {
+      const existing = await this.messageRepo.findOne({
+        where: { senderId, clientMessageId: sendDto.clientMessageId },
+      });
+      if (existing) {
+        return this.buildSendMessageResult(conversationId, existing.id);
+      }
+    }
+
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -142,6 +162,7 @@ export class MessagesService {
         replyToId: sendDto.replyToId,
         media: mediaInfo,
         status: MessageStatus.SENT,
+        clientMessageId: sendDto.clientMessageId ?? null,
       });
 
       const savedMessage = await queryRunner.manager.save(Message, message);
@@ -173,6 +194,21 @@ export class MessagesService {
         .andWhere('isActive = true')
         .execute();
 
+      //* 7. Read back the real per-recipient unread counts for the gateway to emit
+      const recipients: { userId: string; unreadCount: number }[] =
+        await queryRunner.manager
+          .createQueryBuilder(ConversationParticipant, 'participant')
+          .select([
+            'participant.userId AS "userId"',
+            'participant.unreadCount AS "unreadCount"',
+          ])
+          .where('participant.conversationId = :conversationId', {
+            conversationId,
+          })
+          .andWhere('participant.userId != :senderId', { senderId })
+          .andWhere('participant.isActive = true')
+          .getRawMany();
+
       await queryRunner.commitTransaction();
 
       this.logger.log(
@@ -180,16 +216,56 @@ export class MessagesService {
       );
       const fullMessage = await this.getMessageWithRelations(savedMessage.id);
 
-      return plainToInstance(MessageResponseDto, fullMessage, {
-        excludeExtraneousValues: true,
-      });
+      const recipientUnreadCounts: Record<string, number> = {};
+      for (const r of recipients) {
+        recipientUnreadCounts[r.userId] = Number(r.unreadCount);
+      }
+
+      return {
+        message: plainToInstance(MessageResponseDto, fullMessage, {
+          excludeExtraneousValues: true,
+        }),
+        recipientUnreadCounts,
+      };
     } catch (error) {
       await queryRunner.rollbackTransaction();
+      //* A concurrent retry with the same clientMessageId can race past the
+      //* pre-check above and hit the unique index — treat that as success, not
+      //* an error (DDIA idempotency).
+      if (error.code === UNIQUE_VIOLATION && sendDto.clientMessageId) {
+        const existing = await this.messageRepo.findOne({
+          where: { senderId, clientMessageId: sendDto.clientMessageId },
+        });
+        if (existing) {
+          return this.buildSendMessageResult(conversationId, existing.id);
+        }
+      }
       this.logger.error(`Error sending message: ${error.message}`);
       throw error;
     } finally {
       await queryRunner.release();
     }
+  }
+
+  /** Builds a SendMessageResult for a message that already exists (idempotent replay path). */
+  private async buildSendMessageResult(
+    conversationId: string,
+    messageId: string,
+  ): Promise<SendMessageResult> {
+    const fullMessage = await this.getMessageWithRelations(messageId);
+    const participants = await this.participantRepo.find({
+      where: { conversationId, isActive: true },
+    });
+    const recipientUnreadCounts: Record<string, number> = {};
+    for (const p of participants) {
+      recipientUnreadCounts[p.userId] = p.unreadCount;
+    }
+    return {
+      message: plainToInstance(MessageResponseDto, fullMessage, {
+        excludeExtraneousValues: true,
+      }),
+      recipientUnreadCounts,
+    };
   }
 
   //TODO ==================== GET CONVERSATION MESSAGES ====================

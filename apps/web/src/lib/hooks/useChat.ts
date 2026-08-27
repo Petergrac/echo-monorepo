@@ -16,6 +16,7 @@ export const useChat = () => {
     joinConversation,
     leaveConversation,
     sendMessage: sendMessageSocket,
+    retryMessage,
     startTyping: startTypingSocket,
     stopTyping: stopTypingSocket,
     addReaction: addReactionSocket,
@@ -182,5 +183,6 @@ export const useChat = () => {
     },
     addReaction: addReactionSocket,
     markMessagesRead: markMessagesReadSocket,
+    retryMessage,
   };
 };
