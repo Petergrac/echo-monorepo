@@ -24,6 +24,6 @@ export class MessageReaction extends CoreEntity {
   @Column()
   emoji: string; //? Unicode emoji or shortcode
 
-  @Column({ type: 'timestamp' })
+  @Column({ type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
   reactedAt: Date;
 }

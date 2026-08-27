@@ -1,13 +1,14 @@
 import { Entity, Column, OneToOne, JoinColumn } from 'typeorm';
 import { CoreEntity } from '../../../common/entities/common.entity';
 import { User } from '../../auth/entities/user.entity';
+import type { NotificationDeliveryTiming } from '@echo/shared';
 
 @Entity()
 export class NotificationPreferences extends CoreEntity {
   @OneToOne(() => User, (user) => user.notificationPreferences, {
     onDelete: 'CASCADE',
   })
-  @JoinColumn({ name: 'userId' })
+  @JoinColumn()
   user: User;
 
   @Column()
@@ -84,7 +85,7 @@ export class NotificationPreferences extends CoreEntity {
   vibrationEnabled: boolean;
 
   @Column({ default: 'immediate' })
-  deliveryTiming: 'immediate' | 'digest' | 'off';
+  deliveryTiming: NotificationDeliveryTiming;
 
   @Column({ type: 'jsonb', default: () => "'[]'" })
   mutedUsers: string[]; //* Array of user IDs

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { ConversationType, MessageStatus, MessageType } from '../enums.js';
-import type { UserSummary } from './user.js';
+import { ConversationType, MessageStatus, MessageType } from '../enums';
+import type { UserSummary } from './user';
 
 export interface ReactionDto {
   id: string;
@@ -14,14 +14,19 @@ export interface ReadReceiptDto {
   readAt: string;
 }
 
+/**
+ * Chat attachments aren't limited to image/video/gif (unlike post media) — audio and
+ * document uploads must stay renderable, so this carries the real MIME type rather than
+ * the narrower `MediaResourceType` enum used by post/reply media.
+ */
 export interface MessageMediaDto {
   url: string;
   publicId: string;
-  type: string;
+  mimeType: string;
   width?: number;
   height?: number;
   duration?: number;
-  fileSize?: number;
+  bytes?: number;
 }
 
 export interface MessageDto {
@@ -77,11 +82,11 @@ export const sendMessageSchema = z.object({
     .object({
       url: z.string(),
       publicId: z.string(),
-      type: z.string(),
+      mimeType: z.string(),
       width: z.number().optional(),
       height: z.number().optional(),
       duration: z.number().optional(),
-      fileSize: z.number().optional(),
+      bytes: z.number().optional(),
     })
     .optional(),
 });

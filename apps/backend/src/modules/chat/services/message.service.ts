@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import {
   Injectable,
   Logger,
@@ -104,10 +103,10 @@ export class MessagesService {
         mediaInfo = {
           url: uploadResult.secure_url || uploadResult.url,
           publicId: uploadResult.public_id,
-          type: file.mimetype,
+          mimeType: file.mimetype,
           width: uploadResult.width,
           height: uploadResult.height,
-          fileSize: uploadResult.bytes,
+          bytes: uploadResult.bytes,
         };
       }
 

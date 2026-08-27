@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, Repository } from 'typeorm';
 import { Post, PostVisibility } from '../entities/post.entity';
@@ -23,6 +23,8 @@ interface PostScore {
 
 @Injectable()
 export class FeedService {
+  private readonly logger = new Logger(FeedService.name);
+
   constructor(
     @InjectRepository(Post) private readonly postRepo: Repository<Post>,
     @InjectRepository(User) private readonly userRepo: Repository<User>,
@@ -217,8 +219,8 @@ export class FeedService {
         .andWhere('post.deletedAt IS NULL')
         .andWhere(
           `post.authorId NOT IN (
-            SELECT "followingId" FROM follows 
-            WHERE "followerId" = :userId AND "deletedAt" IS NULL
+            SELECT following_id FROM follows
+            WHERE follower_id = :userId AND deleted_at IS NULL
           )`,
           { userId },
         )
@@ -547,30 +549,30 @@ export class FeedService {
     try {
       const result = await this.userRepo.query(
         `
-        SELECT 
+        SELECT
           user_id,
           COUNT(*) as interaction_count
         FROM (
           -- Users whose posts this user has liked
-          SELECT p."authorId" as user_id
+          SELECT p.author_id as user_id
           FROM "like" l
-          INNER JOIN "post" p ON l."postId" = p."id"
-          WHERE l."userId" = $1
-          
+          INNER JOIN "post" p ON l.post_id = p.id
+          WHERE l.user_id = $1
+
           UNION ALL
-          
+
           -- Users who have replied to this user's posts
-          SELECT r."authorId" as user_id
+          SELECT r.author_id as user_id
           FROM "reply" r
-          INNER JOIN "post" p ON r."postId" = p."id"
-          WHERE p."authorId" = $1 AND r."authorId" != $1
-          
+          INNER JOIN "post" p ON r.post_id = p.id
+          WHERE p.author_id = $1 AND r.author_id != $1
+
           UNION ALL
-          
+
           -- Users this user follows
-          SELECT "followingId" as user_id
-          FROM "follows" 
-          WHERE "followerId" = $1
+          SELECT following_id as user_id
+          FROM "follows"
+          WHERE follower_id = $1
         ) AS interactions
         GROUP BY user_id
         ORDER BY interaction_count DESC
@@ -582,7 +584,7 @@ export class FeedService {
       // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call
       return result.map((row) => row.user_id);
     } catch (error) {
-      console.error('Error getting interacted user IDs:', error);
+      this.logger.error('Error getting interacted user IDs:', error);
       return [];
     }
   }

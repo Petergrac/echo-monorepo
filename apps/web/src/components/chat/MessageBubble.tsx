@@ -103,7 +103,7 @@ export function MessageBubble({
           {message.media && (
             <div className="mt-2 overflow-hidden rounded-lg">
               {/* IMAGES */}
-              {message.media.type.startsWith("image/") && (
+              {message.media.mimeType.startsWith("image/") && (
                 <Image
                   src={message.media.url}
                   alt="Message media"
@@ -113,7 +113,7 @@ export function MessageBubble({
                   height={300}
                 />
               )}
-              {previewImage && message.media.type.startsWith("image/") && (
+              {previewImage && message.media.mimeType.startsWith("image/") && (
                 <div
                   className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50"
                   onClick={() => setPreviewImage(!previewImage)}
@@ -128,24 +128,24 @@ export function MessageBubble({
                 </div>
               )}
               {/* VIDEO */}
-              {message.media.type.startsWith("video/") && (
+              {message.media.mimeType.startsWith("video/") && (
                 <video controls className="max-w-full max-h-80 rounded-lg">
-                  <source src={message.media.url} type={message.media.type} />
+                  <source src={message.media.url} type={message.media.mimeType} />
                   Your browser does not support the video tag.
                 </video>
               )}
 
               {/* AUDIO */}
-              {message.media?.type.startsWith("audio/") && (
+              {message.media?.mimeType.startsWith("audio/") && (
                 <div className="mt-2">
                   <AudioPlayer src={message.media.url} isOwn={isOwn} />
                 </div>
               )}
 
               {/* DOCUMENTS (PDF, DOC, etc.) */}
-              {(message.media.type === "application/pdf" ||
-                message.media.type.includes("msword") ||
-                message.media.type.includes("officedocument")) && (
+              {(message.media.mimeType === "application/pdf" ||
+                message.media.mimeType.includes("msword") ||
+                message.media.mimeType.includes("officedocument")) && (
                 <a
                   href={message.media.url}
                   target="_blank"
@@ -159,7 +159,7 @@ export function MessageBubble({
                 >
                   <div className="p-2 bg-red-500 rounded text-white">
                     <span className="text-[10px] font-bold uppercase">
-                      {message.media.type.split("/")[1]?.slice(0, 3) || "DOC"}
+                      {message.media.mimeType.split("/")[1]?.slice(0, 3) || "DOC"}
                     </span>
                   </div>
                   <div className="flex flex-col overflow-hidden">

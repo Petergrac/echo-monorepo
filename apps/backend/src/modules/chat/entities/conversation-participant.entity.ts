@@ -28,13 +28,13 @@ export class ConversationParticipant extends CoreEntity {
   @Column({ default: false })
   isAdmin: boolean; //? For group chat admins
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'timestamptz', nullable: true })
   joinedAt: Date;
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'timestamptz', nullable: true })
   leftAt: Date;
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'timestamptz', nullable: true })
   lastReadAt: Date;
 
   @Column({ default: 0 })
@@ -43,6 +43,7 @@ export class ConversationParticipant extends CoreEntity {
   @Column({ default: true })
   notificationsEnabled: boolean;
 
+  //? No fixed shape is in use yet.
   @Column({ type: 'jsonb', default: {} })
   preferences: Record<string, any>;
 }

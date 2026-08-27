@@ -1,4 +1,11 @@
-import { Entity, Column, OneToMany, Index, ManyToOne } from 'typeorm';
+import {
+  Entity,
+  Column,
+  OneToMany,
+  Index,
+  ManyToOne,
+  JoinColumn,
+} from 'typeorm';
 import { CoreEntity } from '../../../common/entities/common.entity';
 import { ConversationParticipant } from './conversation-participant.entity';
 import { Message } from './message.entity';
@@ -27,7 +34,7 @@ export class Conversation extends CoreEntity {
   @Column({ nullable: true })
   avatarPublicId: string;
 
-  @ManyToOne(() => User, { nullable: true })
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
   createdBy: User;
 
   @Column({ nullable: true })
@@ -51,13 +58,17 @@ export class Conversation extends CoreEntity {
   @Column({ default: 0 })
   unreadCount: number; //? Total unread messages in conversation
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'timestamptz', nullable: true })
   lastMessageAt: Date;
+
+  @ManyToOne(() => Message, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn()
+  lastMessage: Message;
 
   @Column({ nullable: true })
   lastMessageId: string;
 
-  //? Additional metadata
+  //? Additional metadata; no fixed shape is in use yet.
   @Column({ type: 'jsonb', default: {} })
   metadata: Record<string, any>;
 }

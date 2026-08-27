@@ -5,7 +5,6 @@ import {
   JoinColumn,
   ManyToOne,
   OneToMany,
-  PrimaryColumn,
 } from 'typeorm';
 import { CoreEntity } from '../../../common/entities/common.entity';
 import { Post } from './post.entity';
@@ -26,7 +25,7 @@ export class Hashtag extends CoreEntity {
   @Column({ default: 0 })
   trendScore: number; //? Calculated score for trending
 
-  @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
+  @Column({ type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
   lastUsedAt: Date;
 
   //todo====> Relations
@@ -35,21 +34,21 @@ export class Hashtag extends CoreEntity {
 }
 @Entity()
 @Index(['hashtag', 'createdAt'])
-@Index(['post', 'hashtag']) // For post-specific hashtag queries
+@Index(['post', 'hashtag'], { unique: true }) //? One link per (post, hashtag); also serves post-specific lookups
 export class PostHashtag extends CoreEntity {
   @ManyToOne(() => Post, (post) => post.postHashtags, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'postId' })
+  @JoinColumn()
   post: Post;
 
   @ManyToOne(() => Hashtag, (hashtag) => hashtag.postHashtags, {
     onDelete: 'CASCADE',
   })
-  @JoinColumn({ name: 'hashtagId' })
+  @JoinColumn()
   hashtag: Hashtag;
 
-  @PrimaryColumn()
+  @Column()
   postId: string;
 
-  @PrimaryColumn()
+  @Column()
   hashtagId: string;
 }

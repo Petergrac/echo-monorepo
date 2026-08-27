@@ -1,4 +1,4 @@
-import { NotificationType } from '../enums.js';
+import { NotificationType } from '../enums';
 
 export interface NotificationActorDto {
   id: string;

@@ -23,6 +23,8 @@ export { PostVisibility };
 @Index(['author', 'visibility', 'createdAt']) //* For feed queries
 @Index(['createdAt']) //* For chronological sorting
 @Index(['visibility']) //* For privacy filtering
+@Index(['visibility', 'createdAt']) //* For public/discover feed
+@Index(['createdAt', 'id']) //* For keyset pagination (Phase 5)
 export class Post extends CoreEntity {
   @Column('text', { nullable: true })
   content: string;
@@ -55,41 +57,30 @@ export class Post extends CoreEntity {
   /**
    * TODO ================ RELATIONS =======
    */
-  @OneToMany(() => Like, (like) => like.post, {
-    onDelete: 'CASCADE',
-  })
+  //? onDelete lives on the owning ManyToOne side of each of these (CASCADE there).
+  @OneToMany(() => Like, (like) => like.post)
   likes: Like[];
 
-  @OneToMany(() => Bookmark, (bookmark) => bookmark.post, {
-    onDelete: 'CASCADE',
-  })
+  @OneToMany(() => Bookmark, (bookmark) => bookmark.post)
   bookmarks: Bookmark[];
 
-  @OneToMany(() => Reply, (reply) => reply.post, {
-    onDelete: 'CASCADE',
-  })
+  @OneToMany(() => Reply, (reply) => reply.post)
   replies: Reply[];
 
-  @OneToMany(() => Repost, (repost) => repost.originalPost, {
-    onDelete: 'CASCADE',
-  })
+  @OneToMany(() => Repost, (repost) => repost.originalPost)
   reposts: Repost[];
 
   @OneToMany(() => Media, (media) => media.post)
   media: Media[];
 
-  @OneToMany(() => PostHashtag, (postHashtag) => postHashtag.post, {
-    onDelete: 'CASCADE',
-  })
+  @OneToMany(() => PostHashtag, (postHashtag) => postHashtag.post)
   postHashtags: PostHashtag[];
 
-  @OneToMany(() => Mention, (mention) => mention.post, {
-    onDelete: 'CASCADE',
-  })
+  @OneToMany(() => Mention, (mention) => mention.post)
   mentions: Mention[];
 
   @ManyToOne(() => User, (user) => user.posts, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'authorId' })
+  @JoinColumn()
   author: User;
 
   //TODO ======> VIRTUAL FIELDS <==========

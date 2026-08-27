@@ -124,3 +124,8 @@ non-destructive. Anything fancier (stickers, text overlays) is out of scope unle
 - Orphan cleanup: if a post/message create fails after the client uploaded, either (a) delete
   the verified asset in the failure path, or (b) run a periodic sweep of unreferenced assets
   (extend the existing `cleanup.task`). Prefer (a) for immediacy, (b) as backstop.
+- **Future UI work (not yet scheduled):** add an explicit download button/action to rendered
+  media — both post/reply media grids and chat attachments (`MessageBubble.tsx`'s
+  image/video/audio/document renderers). Users should be able to save what was sent to them,
+  not just view it. Raised during Phase 2 while reworking `Message.media`'s type; deferred
+  since it's a standalone UI feature, not a schema change.

@@ -20,13 +20,15 @@ class MediaInfo {
   @Expose()
   publicId: string;
   @Expose()
-  type: string;
+  mimeType: string;
   @Expose()
   width: number;
   @Expose()
   height: number;
   @Expose()
-  fileSize: number;
+  duration: number;
+  @Expose()
+  bytes: number;
 }
 
 export class ReactionDto implements ReactionContract {

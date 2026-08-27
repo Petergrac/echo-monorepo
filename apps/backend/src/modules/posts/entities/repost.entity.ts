@@ -1,9 +1,10 @@
-import { Column, Entity, Index, ManyToOne } from 'typeorm';
+import { Column, Entity, Index, ManyToOne, Unique } from 'typeorm';
 import { User } from '../../auth/entities/user.entity';
 import { Post } from './post.entity';
 import { CoreEntity } from '../../../common/entities/common.entity';
 
 @Entity()
+@Unique(['user', 'originalPost']) //? Idempotency key: one repost row per (user, post) ever
 @Index(['user', 'createdAt']) //? For user's repost history
 @Index(['originalPost', 'createdAt']) //? For repost counts
 export class Repost extends CoreEntity {

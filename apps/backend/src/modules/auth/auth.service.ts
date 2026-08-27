@@ -17,7 +17,7 @@ import {
 } from '../../common/services/audit.service';
 import { AuditAction, AuditResource } from '../../common/enums/audit.enums';
 import { LoginDto } from './dto/LoginDto.dto';
-import { EmailToken } from './entities/email-token.entity';
+import { EmailToken, EmailTokenType } from './entities/email-token.entity';
 
 @Injectable()
 export class AuthService {
@@ -83,7 +83,7 @@ export class AuthService {
     //* 6. Generate email verification token
     const { plain: emailToken } = await this.tokenService.createEmailToken(
       user.id,
-      'VERIFY',
+      EmailTokenType.VERIFY,
     );
 
     //TODO: Send email (non-blocking option: await or not) & audit
@@ -210,7 +210,7 @@ export class AuthService {
     try {
       const { plain: resetToken } = await this.tokenService.createEmailToken(
         user.id,
-        'RESET',
+        EmailTokenType.RESET,
       );
       //* 3.Send email (non-blocking)
       await this.mailService.sendPasswordResetEmail(email, resetToken);
@@ -237,7 +237,7 @@ export class AuthService {
       //* 1. Get the token
       const tokenRecord = await this.emailRepo.findOne({
         where: {
-          type: 'RESET',
+          type: EmailTokenType.RESET,
           used: false,
           expiresAt: MoreThan(new Date()),
         },

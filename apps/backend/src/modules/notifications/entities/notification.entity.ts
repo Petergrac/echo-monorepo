@@ -7,6 +7,10 @@ import { NotificationType } from '@echo/shared';
 
 export { NotificationType };
 
+export interface NotificationMetadata {
+  content?: string;
+}
+
 @Entity()
 @Index(['recipient', 'read', 'createdAt'])
 @Index(['recipient', 'type', 'createdAt'])
@@ -45,7 +49,7 @@ export class Notification extends CoreEntity {
   read: boolean;
 
   @Column({ type: 'jsonb', nullable: true })
-  metadata: Record<any, any>;
+  metadata: NotificationMetadata;
 
   shouldSendRealTime(): boolean {
     return this.type !== NotificationType.SYSTEM;

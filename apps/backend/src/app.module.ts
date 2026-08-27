@@ -7,6 +7,7 @@ import { CommonModule } from './common/module/common.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { PostsModule } from './modules/posts/posts.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { SnakeNamingStrategy } from 'typeorm-naming-strategy';
 import { CustomArcjetGuard } from './common/guards/arcjet.guard';
 import { UsersModule } from './modules/users/users.module';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -25,13 +26,17 @@ import { SentryGlobalFilter, SentryModule } from '@sentry/nestjs/setup';
     ConfigModule.forRoot({
       isGlobal: true,
     }),
-    TypeOrmModule.forRoot({
-      type: 'postgres',
-      url: process.env.DATABASE_URL,
-      entities: [__dirname + '/**/*.entity{.ts,.js}'],
-      synchronize: process.env.NODE_ENV === 'development',
-      migrations: ['src/migrations/*.ts'],
-      migrationsRun: process.env.NODE_ENV === 'production',
+    // `synchronize: true` and no migration files is a deliberate project owner
+    // decision — see CLAUDE.md §6.3. Do not reintroduce migrations config here.
+    TypeOrmModule.forRootAsync({
+      useFactory: (cfg: ConfigService) => ({
+        type: 'postgres',
+        url: cfg.getOrThrow<string>('DATABASE_URL'),
+        entities: [__dirname + '/**/*.entity{.ts,.js}'],
+        synchronize: true,
+        namingStrategy: new SnakeNamingStrategy(),
+      }),
+      inject: [ConfigService],
     }),
     ArcjetModule.forRoot({
       isGlobal: true,

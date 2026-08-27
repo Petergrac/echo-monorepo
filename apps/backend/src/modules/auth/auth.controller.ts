@@ -23,6 +23,7 @@ import {
 } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { TokenService } from './token.service';
+import { EmailTokenType } from './entities/email-token.entity';
 import { MailService } from '../../common/mailer/mail.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { LoginDto } from './dto/LoginDto.dto';
@@ -443,7 +444,12 @@ export class AuthController {
   async verifyEmail(@Req() req: Request, @Query('token') token: string) {
     const ip = req.ip;
     const userAgent = req.get('user-agent');
-    await this.tokenService.verifyEmailToken(token, 'VERIFY', ip, userAgent);
+    await this.tokenService.verifyEmailToken(
+      token,
+      EmailTokenType.VERIFY,
+      ip,
+      userAgent,
+    );
     return { message: 'Email verified successfully.' };
   }
 }

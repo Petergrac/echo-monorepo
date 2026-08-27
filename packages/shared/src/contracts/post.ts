@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { MediaResourceType, PostVisibility } from '../enums.js';
-import type { UserSummary } from './user.js';
+import { MediaResourceType, PostVisibility } from '../enums';
+import type { UserSummary } from './user';
 
 export const mediaDtoSchema = z.object({
   id: z.string(),

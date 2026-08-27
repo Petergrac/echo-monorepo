@@ -1,8 +1,9 @@
-import { Entity, Column, ManyToOne } from 'typeorm';
+import { Entity, Column, ManyToOne, Index } from 'typeorm';
 import { User } from './user.entity';
 import { CoreEntity } from '../../../common/entities/common.entity';
 
 @Entity('refresh_tokens')
+@Index(['tokenId'])
 export class RefreshToken extends CoreEntity {
   @Column()
   tokenId: string;
@@ -10,13 +11,13 @@ export class RefreshToken extends CoreEntity {
   @Column()
   hashedToken: string;
 
-  @Column()
+  @Column({ type: 'timestamptz' })
   expiresAt: Date;
 
   @Column({ default: false })
   revoked: boolean;
 
-  @Column({ nullable: true })
+  @Column({ type: 'timestamptz', nullable: true })
   lastUsedAt?: Date;
 
   @Column({ nullable: true })

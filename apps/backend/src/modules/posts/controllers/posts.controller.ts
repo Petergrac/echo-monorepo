@@ -76,9 +76,9 @@ export class PostsController {
         },
         visibility: {
           type: 'string',
-          enum: ['PUBLIC', 'FOLLOWERS_ONLY', 'PRIVATE'],
+          enum: ['public', 'followers', 'private'],
           description: 'Post visibility setting',
-          example: 'PUBLIC',
+          example: 'public',
         },
         media: {
           type: 'array',
@@ -186,9 +186,9 @@ export class PostsController {
         },
         visibility: {
           type: 'string',
-          enum: ['PUBLIC', 'FOLLOWERS_ONLY', 'PRIVATE'],
+          enum: ['public', 'followers', 'private'],
           description: 'Updated post visibility',
-          example: 'PUBLIC',
+          example: 'public',
         },
         media: {
           type: 'array',

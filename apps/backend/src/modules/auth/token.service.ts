@@ -11,7 +11,7 @@ import { RefreshToken } from './entities/refresh-token.entity';
 import { DataSource, MoreThan, Repository } from 'typeorm';
 import { AuditLogService } from '../../common/services/audit.service';
 import { AuditAction, AuditResource } from '../../common/enums/audit.enums';
-import { EmailToken } from './entities/email-token.entity';
+import { EmailToken, EmailTokenType } from './entities/email-token.entity';
 import { User } from './entities/user.entity';
 import { AuditLog } from './entities/audit-log.entity';
 
@@ -265,7 +265,7 @@ export class TokenService {
    */
   async createEmailToken(
     userId: string,
-    type: 'VERIFY' | 'RESET',
+    type: EmailTokenType,
   ): Promise<{ plain: string; expiresAt: Date }> {
     //* 1.GENERATE RANDOM STRING & HASH
     const plain = randomBytes(24).toString('hex');
@@ -288,7 +288,7 @@ export class TokenService {
    */
   async verifyEmailToken(
     plain: string,
-    type: 'RESET' | 'VERIFY',
+    type: EmailTokenType,
     ip?: string,
     userAgent?: string,
   ) {

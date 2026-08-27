@@ -21,6 +21,6 @@ export class MessageReadReceipt extends CoreEntity {
   @Column()
   userId: string;
 
-  @Column({ type: 'timestamp' })
+  @Column({ type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
   readAt: Date;
 }

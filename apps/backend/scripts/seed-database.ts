@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { SnakeNamingStrategy } from 'typeorm-naming-strategy';
 import { faker } from '@faker-js/faker';
 import * as argon2 from 'argon2';
 import { config } from 'dotenv';
@@ -8,6 +9,7 @@ config();
 
 // Import your entities
 import { User } from '../src/modules/auth/entities/user.entity';
+import { AuditLog } from '../src/modules/auth/entities/audit-log.entity';
 import {
   Post,
   PostVisibility,
@@ -24,6 +26,12 @@ import { Like } from '../src/modules/posts/entities/post-like.entity';
 import { RefreshToken } from '../src/modules/auth/entities/refresh-token.entity';
 import { EmailToken } from '../src/modules/auth/entities/email-token.entity';
 import { NotificationPreferences } from '../src/modules/notifications/entities/notification-preferences.entity';
+import { Notification } from '../src/modules/notifications/entities/notification.entity';
+import { Conversation } from '../src/modules/chat/entities/conversation.entity';
+import { ConversationParticipant } from '../src/modules/chat/entities/conversation-participant.entity';
+import { Message } from '../src/modules/chat/entities/message.entity';
+import { MessageReaction } from '../src/modules/chat/entities/message-reaction.entity';
+import { MessageReadReceipt } from '../src/modules/chat/entities/message-read-receipt.entity';
 
 class DatabaseSeeder {
   private dataSource: DataSource;
@@ -95,6 +103,7 @@ class DatabaseSeeder {
       url: process.env.DATABASE_URL,
       entities: [
         User,
+        AuditLog,
         Post,
         Media,
         Like,
@@ -106,15 +115,20 @@ class DatabaseSeeder {
         Mention,
         Follow,
         NotificationPreferences,
+        Notification,
         RefreshToken,
         EmailToken,
+        Conversation,
+        ConversationParticipant,
+        Message,
+        MessageReaction,
+        MessageReadReceipt,
       ],
 
-      synchronize: false,
+      // `synchronize: true`, no migration files — project owner decision (CLAUDE.md §6.3).
+      synchronize: true,
       logging: false,
-      ssl: {
-        rejectUnauthorized: false,
-      },
+      namingStrategy: new SnakeNamingStrategy(),
     });
   }
 
@@ -317,7 +331,13 @@ class DatabaseSeeder {
         faker.number.int({ min: 0, max: 5 }),
       );
 
+      // Dedupe: random sampling and content-parsed hashtags can overlap, and
+      // (post, hashtag) is now a unique constraint.
+      const usedHashtagIds = new Set<string>();
+
       for (const hashtag of hashtagsToUse) {
+        if (usedHashtagIds.has(hashtag.id)) continue;
+        usedHashtagIds.add(hashtag.id);
         const postHashtag = postHashtagRepository.create({
           post,
           hashtag,
@@ -331,7 +351,8 @@ class DatabaseSeeder {
         const matchingHashtag = hashtags.find(
           (h) => h.tag === tag.toLowerCase(),
         );
-        if (matchingHashtag) {
+        if (matchingHashtag && !usedHashtagIds.has(matchingHashtag.id)) {
+          usedHashtagIds.add(matchingHashtag.id);
           const postHashtag = postHashtagRepository.create({
             post,
             hashtag: matchingHashtag,
@@ -400,6 +421,8 @@ class DatabaseSeeder {
             'image',
             'video',
           ]); // Mostly images
+          const width = faker.number.int({ min: 480, max: 1920 });
+          const height = faker.number.int({ min: 270, max: 1080 });
           const media = mediaRepository.create({
             mediaUrl:
               mediaType === 'image'
@@ -407,6 +430,14 @@ class DatabaseSeeder {
                 : 'https://example.com/video.mp4', // Placeholder for videos
             publicId: `media_${post.id}_${i}`,
             resourceType: mediaType,
+            width,
+            height,
+            durationMs:
+              mediaType === 'video'
+                ? faker.number.int({ min: 3000, max: 120000 })
+                : null,
+            bytes: faker.number.int({ min: 50_000, max: 8_000_000 }),
+            format: mediaType === 'image' ? 'jpg' : 'mp4',
             post,
             postId: post.id,
             createdAt: post.createdAt,

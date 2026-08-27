@@ -1,4 +1,4 @@
-import type { MediaResourceType } from './enums.js';
+import type { MediaResourceType } from './enums';
 
 /**
  * The shape Cloudinary returns and the shape the web renders.

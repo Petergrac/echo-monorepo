@@ -61,14 +61,20 @@ export class User extends CoreEntity {
   @Column({ default: false })
   isBanned: boolean;
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'timestamptz', nullable: true })
   bannedAt: Date;
 
   @Column({ nullable: true })
   banReason: string;
 
+  /**
+   * Admin-set flags/notes; no fixed shape is in use yet.
+   * `Record<string, any>` (not `unknown`) is deliberate: TypeORM's QueryDeepPartialEntity
+   * can't structurally match an index-signature `unknown` value through manager.update()/save()
+   * on entities several relations deep (e.g. Reply -> post -> likes -> user).
+   */
   @Column({ type: 'jsonb', default: {} })
-  adminMetadata: any;
+  adminMetadata: Record<string, any>;
 
   /**
    * TODO ================ RELATIONS =======

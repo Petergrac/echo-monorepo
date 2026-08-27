@@ -14,8 +14,8 @@ Severity: **H** = correctness/security/scale bug · **M** = design/maintainabili
 |---|---|---|---|---|
 | CFG-1 | M | `apps/backend/src/main.ts` (~40) | ~~Hardcoded LAN IP `http://10.40.28.54:3001` in CORS origins.~~ **Fixed in Phase 0**: origins now come from `CORS_ORIGINS` (falls back to `FRONTEND_URL`). | 0 ✅ |
 | CFG-2 | H | `main.ts` (~41) | `process.env.SENTRY_DNS ? 'https://sentry.io' : ''` — env name looks like a typo of `SENTRY_DSN`, and when unset it pushes an empty-string `''` into the CORS origin array. | 8 |
-| CFG-3 | H | `app.module.ts` (33–34) | `migrations: ['src/migrations/*.ts']` but migrations live in `database/`. In prod `migrationsRun:true` finds nothing → schema never applied. | 2 |
-| CFG-4 | H | `app.module.ts` (32) | `synchronize: NODE_ENV === 'development'` fights migration-based schema → drift. Must be off everywhere. | 2 |
+| CFG-3 | H | `app.module.ts` (33–34) | ~~`migrations: ['src/migrations/*.ts']` but migrations live in `database/`. In prod `migrationsRun:true` finds nothing → schema never applied.~~ **Fixed in Phase 2**: migrations removed entirely (project owner decision — `synchronize: true`, no migration files; see CLAUDE.md §6.3). | 2 ✅ |
+| CFG-4 | H | `app.module.ts` (32) | ~~`synchronize: NODE_ENV === 'development'` fights migration-based schema → drift. Must be off everywhere.~~ **Fixed in Phase 2**: `synchronize: true` unconditionally, single `SnakeNamingStrategy` across all connections (runtime + seed script) so they can't disagree. | 2 ✅ |
 | CFG-5 | M | `app.module.ts` | `NotificationsModule` not in root imports though `PostsService` uses `NotificationsService`; relies on brittle transitive wiring. Verify/repair. | 8 |
 | CFG-6 | L | `app.module.ts` (48–52) | Arcjet comment says "10 second window / max 7" but code is `window:'60s', max:30`. Comment lies. | 8 |
 
@@ -52,7 +52,7 @@ Severity: **H** = correctness/security/scale bug · **M** = design/maintainabili
 | FEED-4 | M | `feed.service.ts` (198, 266, 392, 199) | `totalPages = length/limit` (no `ceil`, fractional); `getTrendingFeed` hardcodes `hasNextPage:false`. | 5 |
 | FEED-5 | H | `feed.service.ts` (all feeds), `posts.service.ts` (432) | One `UPDATE` per post on every impression → write amplification + inflated/own-view counts. Batch via Redis. | 5 |
 | FEED-6 | M | `posts.service.ts` (432) | `postsInfo.map(async …)` produces floating, unawaited promises. | 5 |
-| FEED-7 | H | `feed.service.ts` (539–574) | Raw SQL uses `"like"`, `"reply"`, `"post"`, `"follows"` — inconsistent table names; try/catch returns `[]` so mismatches fail **silently**. | 2 / 5 |
+| FEED-7 | H | `feed.service.ts` (539–574) | ~~Raw SQL uses `"like"`, `"reply"`, `"post"`, `"follows"` — inconsistent table names; try/catch returns `[]` so mismatches fail **silently**.~~ **Fixed in Phase 2**: identifiers updated to snake_case (`SnakeNamingStrategy`, now applied consistently); `console.error` replaced with injected `Logger`. Catch→`[]` fallback kept deliberately. | 2 / 5 ✅ |
 | FEED-8 | H | `getUserPosts`, all feeds, message history | `OFFSET/skip` pagination everywhere — O(n), drifts under writes. Move to keyset/cursor. | 5 |
 | FEED-9 | M | `posts.service.ts` (188–239) | Per-viewer post cache (60s) never invalidated on update/delete → stale reads. | 5 |
 | FEED-10 | M | `posts.service.ts` (227–231) | `getPostStatus(postId, viewerId!, …)` non-null asserts an optional viewer (anonymous). | 5 |
@@ -63,7 +63,7 @@ Severity: **H** = correctness/security/scale bug · **M** = design/maintainabili
 |---|---|---|---|---|
 | POST-1 | H | web (no edit UI) | Backend `PATCH /posts/:id` exists but the web never surfaces post editing → "update post" is missing to the user. Wire end-to-end. | 5 |
 | POST-2 | M | `posts.service.ts` (261–287) | Any file upload on update **deletes all** existing media (no per-item add/remove/reorder) and re-proxies bytes. | 3 / 5 |
-| POST-3 | M | entity vs `posts.controller.ts` Swagger | Visibility values disagree: enum `public/followers/private` vs documented `PUBLIC/FOLLOWERS_ONLY/PRIVATE`. | 1 / 2 |
+| POST-3 | M | entity vs `posts.controller.ts` Swagger | ~~Visibility values disagree: enum `public/followers/private` vs documented `PUBLIC/FOLLOWERS_ONLY/PRIVATE`.~~ **Fixed in Phase 2**: Swagger `@ApiBody` enum/example blocks updated to the real lowercase values. | 1 / 2 ✅ |
 
 ## Frontend
 
@@ -96,10 +96,10 @@ Severity: **H** = correctness/security/scale bug · **M** = design/maintainabili
 
 | ID | Sev | Where | Problem | Fix in |
 |---|---|---|---|---|
-| DB-1 | M | `message.entity.ts` (91) | `deletedForUserAt` is `timestamp` while `CoreEntity` uses `timestamptz`. Mixed time types. | 2 |
-| DB-2 | M | `message.entity.ts` (88), `user.entity.ts` (73) | `metadata: any` / `adminMetadata: any` untyped jsonb. | 2 |
-| DB-3 | — | `database/*` | 10 incremental migrations replaced by one fresh init; fix `dataSource.ts` + scripts. | 2 |
-| DB-4 | M | all entities + raw SQL | Inconsistent table naming (`users` custom, `post/like/reply` default, `follows` in SQL). Adopt one strategy. | 2 |
+| DB-1 | M | `message.entity.ts` (91) | ~~`deletedForUserAt` is `timestamp` while `CoreEntity` uses `timestamptz`. Mixed time types.~~ **Fixed in Phase 2**: this and every other bare `timestamp` column across all entities converted to `timestamptz`. | 2 ✅ |
+| DB-2 | M | `message.entity.ts` (88), `user.entity.ts` (73) | ~~`metadata: any` / `adminMetadata: any` untyped jsonb.~~ **Fixed in Phase 2**: real interfaces on fields with a known shape; documented `Record<string, any>` (not bare `any`) kept only where TypeORM's `QueryDeepPartialEntity` requires it on genuinely-unused fields. | 2 ✅ |
+| DB-3 | — | `database/*` | ~~10 incremental migrations replaced by one fresh init; fix `dataSource.ts` + scripts.~~ **Fixed in Phase 2, differently than planned**: project owner decided against migrations entirely — the 10 files and `dataSource.ts` are deleted, `synchronize: true` drives the schema (see CLAUDE.md §6.3). | 2 ✅ |
+| DB-4 | M | all entities + raw SQL | ~~Inconsistent table naming (`users` custom, `post/like/reply` default, `follows` in SQL). Adopt one strategy.~~ **Fixed in Phase 2**: `SnakeNamingStrategy` applied to the one remaining runtime connection and the seed script (the CLI/migration connection that previously used it alone is gone). | 2 ✅ |
 | HY-1 | L | `modules/admin/services/*.spec.ts` | Spec files misplaced under `services/` instead of next to targets. | 8 |
 | HY-2 | L | `common/services/heathcare.service.ts` | Filename typo `heathcare`; "healthcare" naming for health checks is misleading. | 8 |
 | HY-3 | L | services throughout | Decorative `//TODO====` / numbered banner comments add noise, some are stale/untrue. | ongoing |
@@ -108,6 +108,9 @@ Severity: **H** = correctness/security/scale bug · **M** = design/maintainabili
 | HY-6 | L | `auth.controller.ts` (~460) | `GET /auth/test` (`sendTest`) is a debug/email test endpoint left in the API surface. Remove. | 8 |
 | HY-7 | M | `modules/chat/chat.controller.spec.ts` | Imports `./chat.controller`, which no longer exists at that path (controller lives under `controllers/`) — the spec doesn't typecheck and fails `tsc --noEmit`/lint. Dead/stale test. Found when Phase 0 wired up root `typecheck`/`lint`; pre-existing. | 8 |
 | HY-8 | L | `apps/backend/tsconfig.json` `include`, `test/app.e2e-spec.ts` | `tsconfig.json` only includes `src/**/*`, so `test/` is outside the TS project — ESLint's `projectService` can't parse `app.e2e-spec.ts` ("was not found by the project service"). Found alongside HY-7; pre-existing. | 8 |
+| DB-5 | H | `follow.entity.ts`, `post.entity.ts`, `media.entity.ts`, `hashtag.entity.ts` (`PostHashtag`), `conversation.entity.ts`, `notification-preferences.entity.ts` (9 relations) | ~~`typeorm-naming-strategy`'s `columnName()` returns an explicit `@JoinColumn({ name: 'xId' })` verbatim (un-snake-cased) while the paired plain `@Column() xId` gets snake-cased — silently creating **two physical columns** per FK; the relation writes to the never-read camelCase one, the snake_case one the rest of the app reads stays `NULL` forever. Found by actually booting the app with `synchronize: true` and seeding (undetectable by typecheck/lint).~~ **Fixed in Phase 2**: dropped the explicit `name:` from every affected `@JoinColumn`. | 2 ✅ |
+| DB-6 | H | `packages/shared/package.json` | ~~`"type": "module"` while `apps/backend` runs CJS ts-node — `require()`-ing anything importing `@echo/shared` crashed with `ERR_REQUIRE_ESM`.~~ **Fixed in Phase 2**: `"type": "commonjs"` (framework-free types+zod, no ESM-specific feature) and dropped `.js` extensions from its internal relative imports. | 2 ✅ |
+| DB-7 | H | `packages/shared` (no build script) | ~~`main`/`types` pointed straight at unbuilt `.ts`; `nest start`/`nest start --watch`/`node dist/main.js` all resolve `@echo/shared` via plain Node/npm resolution and found only raw TypeScript — the backend server could not boot at all, in any mode.~~ **Fixed in Phase 2**: added `tsconfig.build.json` (plain `tsc`, CJS output) + a `build` script; `main`/`types` point at `./dist`. | 2 ✅ |
 
 ---
 

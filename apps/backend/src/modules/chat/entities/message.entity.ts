@@ -4,12 +4,23 @@ import { Conversation } from './conversation.entity';
 import { User } from '../../auth/entities/user.entity';
 import { MessageReadReceipt } from './message-read-receipt.entity';
 import { MessageReaction } from './message-reaction.entity';
-import { MessageStatus, MessageType } from '@echo/shared';
+import { MessageMediaDto, MessageStatus, MessageType } from '@echo/shared';
 
 export { MessageType, MessageStatus };
 
+export interface MessageEditHistoryEntry {
+  previousContent: string;
+  editedAt: Date;
+}
+
+export interface MessageMetadata {
+  editedAt?: Date;
+  editHistory?: MessageEditHistoryEntry[];
+}
+
 @Entity()
 @Index(['conversation', 'createdAt']) //? For message history
+@Index(['conversation', 'createdAt', 'id']) //? For keyset pagination (Phase 5)
 @Index(['sender', 'createdAt']) //? For user's sent messages
 @Index(['conversation', 'status']) //? For status tracking
 export class Message extends CoreEntity {
@@ -45,7 +56,7 @@ export class Message extends CoreEntity {
   senderId: string;
 
   //? Reply functionality
-  @ManyToOne(() => Message, { nullable: true })
+  @ManyToOne(() => Message, { nullable: true, onDelete: 'SET NULL' })
   replyTo: Message;
 
   @Column({ nullable: true })
@@ -53,15 +64,7 @@ export class Message extends CoreEntity {
 
   //? Media attachments
   @Column({ type: 'jsonb', nullable: true })
-  media: {
-    url: string;
-    publicId: string;
-    type: string;
-    width?: number;
-    height?: number;
-    duration?: number;
-    fileSize?: number;
-  };
+  media: MessageMediaDto | null;
 
   //? Relations
   @OneToMany(() => MessageReadReceipt, (receipt) => receipt.message)
@@ -72,10 +75,10 @@ export class Message extends CoreEntity {
 
   //? Additional metadata
   @Column({ type: 'jsonb', default: {} })
-  metadata: any;
+  metadata: MessageMetadata;
 
   //? Soft delete for message deletion (delete for me only)
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'timestamptz', nullable: true })
   deletedForUserAt: Date;
 
   @Column({ nullable: true })

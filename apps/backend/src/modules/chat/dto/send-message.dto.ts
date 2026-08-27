@@ -41,11 +41,11 @@ export class SendMessageDto {
     example: {
       url: 'https://example.com/file.jpg',
       publicId: 'chat/folder/file_jpg',
-      type: 'image',
+      mimeType: 'image/jpeg',
       width: 1920,
       height: 1080,
       duration: null,
-      fileSize: 1024000,
+      bytes: 1024000,
     },
   })
   @IsObject()
@@ -53,10 +53,10 @@ export class SendMessageDto {
   media?: {
     url: string;
     publicId: string;
-    type: string;
+    mimeType: string;
     width?: number;
     height?: number;
     duration?: number;
-    fileSize?: number;
+    bytes?: number;
   };
 }

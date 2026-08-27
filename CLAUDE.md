@@ -159,9 +159,13 @@ Every data-touching change is judged on Kleppmann's three properties.
   optimizations are justified by numbers, not vibes (Pragmatic: don't program by coincidence).
 
 ### 6.3 Maintainability
-- **Explicit schema.** `synchronize` is **off** in every environment. The schema is defined
-  by entities and captured in versioned migrations. One consistent naming strategy for
-  tables/columns across entities _and_ raw SQL.
+- **`synchronize: true`, no migration files.** By explicit project owner decision (overrides
+  the general "versioned migrations" convention some teams use), TypeORM's `synchronize` stays
+  **on** and the schema is driven directly from entities. Do **not** generate, hand-write, or
+  commit migration files, and do not add `migrationsRun`/migrations globs back to the TypeORM
+  connection config. One consistent naming strategy (`SnakeNamingStrategy`) for tables/columns
+  across entities _and_ raw SQL, applied to every `DataSource`/`TypeOrmModule` connection
+  (runtime, CLI, seed script) so they never disagree with each other.
 - **Indexes are intentional.** Every query pattern used by a feed/search/history has a
   supporting index. Every declared index maps to a real query.
 - **Types over time.** `timestamptz` everywhere (never mix `timestamp` and `timestamptz`).

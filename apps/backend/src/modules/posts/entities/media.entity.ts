@@ -1,4 +1,4 @@
-import { Entity, Column, ManyToOne, JoinColumn } from 'typeorm';
+import { Entity, Column, ManyToOne, JoinColumn, Index } from 'typeorm';
 import { Post } from './post.entity';
 import { Reply } from './reply.entity';
 import { CoreEntity } from '../../../common/entities/common.entity';
@@ -7,6 +7,8 @@ import { MediaResourceType } from '@echo/shared';
 export { MediaResourceType };
 
 @Entity()
+@Index(['postId'])
+@Index(['replyId'])
 export class Media extends CoreEntity {
   @Column()
   publicId: string;
@@ -19,6 +21,21 @@ export class Media extends CoreEntity {
   // column, verified server-side against Cloudinary, is Phase 3 (media uploads) work.
   @Column()
   resourceType: string;
+
+  @Column({ type: 'int', nullable: true })
+  width: number | null;
+
+  @Column({ type: 'int', nullable: true })
+  height: number | null;
+
+  @Column({ type: 'int', nullable: true })
+  durationMs: number | null;
+
+  @Column({ type: 'int', nullable: true })
+  bytes: number | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  format: string | null;
 
   @Column({ nullable: true })
   postId: string;
@@ -33,12 +50,13 @@ export class Media extends CoreEntity {
     onDelete: 'CASCADE',
     nullable: true,
   })
-  @JoinColumn({ name: 'postId' })
+  @JoinColumn()
   post: Post;
 
   @ManyToOne(() => Reply, (reply) => reply.media, {
     onDelete: 'CASCADE',
     nullable: true,
   })
+  @JoinColumn()
   reply: Reply;
 }

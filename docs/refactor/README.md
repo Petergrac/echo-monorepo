@@ -10,6 +10,7 @@ It is governed by [`/CLAUDE.md`](../../CLAUDE.md). Read that first.
 | Monorepo tooling | **pnpm workspaces + Turborepo** |
 | Shared code | **hand-written `@echo/shared`** (types, enums, zod schemas) |
 | Database / ORM | **keep PostgreSQL + TypeORM**, full schema rewrite (no data migration) |
+| Schema management | **`synchronize: true`, no migration files** — explicit project owner override; see [CLAUDE.md §6.3](../../CLAUDE.md) |
 | Media uploads | **signed direct-to-Cloudinary** from the browser; backend issues signature + verifies |
 | Image dimensions | **come from the backend** (stored on media, returned in DTO) |
 | Real-time | **Socket.IO Redis adapter** + **Redis-backed presence** for N instances |
@@ -27,7 +28,8 @@ It is governed by [`/CLAUDE.md`](../../CLAUDE.md). Read that first.
 - `apps/backend` and `apps/web` currently each have their own nested `.git`. These are
   removed and replaced by a single root repo. **No history is preserved** (the user said this
   is not a real app — full rewrite is fine).
-- The database is dropped and recreated from a single fresh migration. No production data.
+- The database is dropped and recreated via `synchronize: true` (no migration files — see the
+  "Schema management" decision above). No production data.
 - Cloudinary stays the media provider; only the _flow_ changes (direct upload).
 - Auth (Argon2, JWT, HttpOnly cookies) is kept and hardened, not replaced.
 - The web is currently **not** a BFF: `next.config` `rewrites()` is a transparent proxy,
@@ -43,7 +45,7 @@ Phases are ordered by dependency. Do them top-to-bottom.
 |---|---|---|---|
 | 0 | [Monorepo foundation](00-monorepo-foundation.md) | pnpm workspaces, Turborepo, move apps, shared tooling | — |
 | 1 | [Shared contract package](01-shared-contract.md) | `@echo/shared` types/enums/zod; kill duplicated types | 0 |
-| 2 | [Database rewrite](02-database-rewrite.md) | redesign schema, one fresh migration, `synchronize` off, naming, indexes | 0,1 |
+| 2 | [Database rewrite](02-database-rewrite.md) | redesign schema, `synchronize: true` / no migrations, naming, indexes | 0,1 |
 | 3 | [Media uploads](03-media-uploads.md) | signed direct upload, dimensions from backend, drop server proxy | 1,2 |
 | 4 | [Real-time & multi-instance](04-realtime-scale.md) | Redis adapter, Redis presence, big-media messaging, CORS | 1,2 |
 | 5 | [Posts, feed & missing features](05-posts-feed-features.md) | update-post e2e, keyset pagination, feed correctness, view-count batching | 2,3 |
@@ -69,7 +71,7 @@ Each phase doc uses task checkboxes:
 |---|---|
 | 0 Monorepo foundation | `[x]` |
 | 1 Shared contract | `[x]` |
-| 2 Database rewrite | `[ ]` |
+| 2 Database rewrite | `[x]` |
 | 3 Media uploads | `[ ]` |
 | 4 Real-time & scale | `[ ]` |
 | 5 Posts, feed & features | `[ ]` |
