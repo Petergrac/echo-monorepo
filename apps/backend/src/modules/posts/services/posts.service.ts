@@ -24,6 +24,7 @@ import { NotificationsService } from '../../notifications/services/notifications
 import type { Cache } from 'cache-manager';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { PostStatusService } from './post-status.service';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 @Injectable()
 export class PostsService {
@@ -449,13 +450,7 @@ export class PostsService {
       posts: plainToInstance(PostResponseDto, postsWithStatus, {
         excludeExtraneousValues: true,
       }),
-      pagination: {
-        currentPage: page,
-        totalPages: Math.ceil(total / limit),
-        totalItems: total,
-        hasNextPage: page < Math.ceil(total / limit),
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPageMeta({ page, limit, total }),
     };
     //* 7. Audit log
     await this.auditService.createLog({

@@ -16,6 +16,7 @@ import {
 } from "@/lib/websocket/chat-socket";
 import { toast } from "sonner";
 import { ChatMessage, ChatType, Conversation } from "@/types/chat";
+import type { MessageType } from "@echo/shared";
 import { mapMessage } from "@/lib/mapper";
 import { soundManager } from "@/lib/sound";
 import { useWebSocketStore } from "./websocket-store";
@@ -540,8 +541,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
 
     const replyToId = replyTo ? replyTo.id : undefined;
-    //* Send via socket
-    sendChatMessage(conversationId, { content, type, replyToId });
+    //* Send via socket — ChatType and MessageType share the same runtime string values.
+    sendChatMessage(conversationId, {
+      content,
+      type: type as MessageType,
+      replyToId,
+    });
 
     //* Update status after 5 seconds if still sending
     setTimeout(() => {

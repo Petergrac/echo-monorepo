@@ -70,7 +70,7 @@ const FollowCard = ({
         className="px-4 py-3 flex items-start w-full relative gap-2"
       >
         <Image
-          src={user.avatar}
+          src={user.avatar || "https://github.com/shadcn.png"}
           alt="avatar"
           onMouseEnter={() => setShowCard(true)}
           className="rounded-full cursor-pointer"

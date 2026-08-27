@@ -16,6 +16,7 @@ import { NotificationsService } from '../../notifications/services/notifications
 import { NotificationType } from '../../notifications/entities/notification.entity';
 import type { Cache } from 'cache-manager';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 @Injectable()
 export class FollowService {
@@ -220,12 +221,7 @@ export class FollowService {
     }));
     return {
       followers: enrichedFollowers,
-      pagination: {
-        currentPage: page,
-        totalItems: totalCount,
-        hasNextPage: totalCount > page * limit,
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPageMeta({ page, limit, total: totalCount }),
     };
   }
 
@@ -306,16 +302,9 @@ export class FollowService {
         viewerFollowingSet.has(user.id) && followsViewerSet.has(user.id),
     }));
 
-    const totalPages = Math.ceil(totalCount / limit);
     return {
       following: enrichedFollowing,
-      pagination: {
-        currentPage: page,
-        totalPages,
-        totalCount,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPageMeta({ page, limit, total: totalCount }),
     };
   }
 

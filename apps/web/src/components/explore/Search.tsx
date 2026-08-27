@@ -175,7 +175,7 @@ const TwitterSearch = () => {
                   >
                     <SearchItem
                       icon={<Search className="size-4" />}
-                      label={post.content.substring(0, 40) + "..."}
+                      label={(post.content ?? "").substring(0, 40) + "..."}
                       subLabel={`Post by @${post.author?.username}`}
                     />
                   </div>

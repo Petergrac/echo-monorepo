@@ -15,12 +15,9 @@ import { Repost } from './repost.entity';
 import { Media } from './media.entity';
 import { PostHashtag } from './hashtag.entity';
 import { Mention } from './mention.entity';
+import { PostVisibility } from '@echo/shared';
 
-export enum PostVisibility {
-  PUBLIC = 'public',
-  FOLLOWERS = 'followers',
-  PRIVATE = 'private',
-}
+export { PostVisibility };
 
 @Entity()
 @Index(['author', 'visibility', 'createdAt']) //* For feed queries

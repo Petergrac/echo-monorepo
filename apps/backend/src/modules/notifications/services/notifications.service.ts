@@ -20,6 +20,8 @@ import { plainToInstance } from 'class-transformer';
 import { NotificationResponseDto } from '../dto/response-notification.dto';
 import { NotificationsGateway } from '../gateway/notifications.gateway';
 import { NotificationPreferenceService } from './notification-preference.service';
+import { PageMeta } from '@echo/shared';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 export interface CreateNotificationData {
   type: NotificationType;
@@ -30,14 +32,6 @@ export interface CreateNotificationData {
   metadata?: {
     content: string;
   };
-}
-
-export interface PaginationInfo {
-  currentPage: number;
-  totalPages: number;
-  totalItems: number;
-  hasNextPage: boolean;
-  hasPrevPage: boolean;
 }
 
 @Injectable()
@@ -204,7 +198,7 @@ export class NotificationsService {
     limit: number = 20,
   ): Promise<{
     notifications: NotificationResponseDto[];
-    pagination: PaginationInfo;
+    pagination: PageMeta;
   }> {
     try {
       //* 1. Validate user exists
@@ -226,14 +220,7 @@ export class NotificationsService {
       });
 
       //* 4. Calculate pagination info
-      const totalPages = Math.ceil(total / limit);
-      const pagination: PaginationInfo = {
-        currentPage: page,
-        totalPages,
-        totalItems: total,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      };
+      const pagination: PageMeta = buildPageMeta({ page, limit, total });
 
       return {
         notifications: plainToInstance(NotificationResponseDto, notifications, {

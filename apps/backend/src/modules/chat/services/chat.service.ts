@@ -18,6 +18,7 @@ import { UpdateConversationDto } from '../dto/update-dtos/update-conversation.dt
 import { AddParticipantsDto } from '../dto/update-dtos/add-participants.dto';
 import { plainToInstance } from 'class-transformer';
 import { ConversationResponseDto } from '../dto/response-dtos/conversation-response.dto';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 @Injectable()
 export class ChatService {
@@ -153,13 +154,7 @@ export class ChatService {
         conversations: plainToInstance(ConversationResponseDto, conversations, {
           excludeExtraneousValues: true,
         }),
-        pagination: {
-          currentPage: page,
-          totalPages: Math.ceil(total / limit),
-          totalItems: total,
-          hasNextPage: page < Math.ceil(total / limit),
-          hasPrevPage: page > 1,
-        },
+        pagination: buildPageMeta({ page, limit, total }),
       };
     } catch (error) {
       this.logger.error(`Error getting user conversations: ${error.message}`);

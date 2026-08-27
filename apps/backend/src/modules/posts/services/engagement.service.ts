@@ -30,6 +30,7 @@ import { HashtagService } from './hashtag.service';
 import { PostStatusService } from './post-status.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 @Injectable()
 export class EngagementService {
@@ -184,13 +185,7 @@ export class EngagementService {
           exposeUnsetFields: false,
         },
       ),
-      pagination: {
-        currentPage: page,
-        totalPages: Math.ceil(total / limit),
-        totalItems: total,
-        hasNextPage: page < Math.ceil(total / limit),
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPageMeta({ page, limit, total }),
     };
   }
 
@@ -235,13 +230,7 @@ export class EngagementService {
     return {
       posts,
       likeCount: total,
-      pagination: {
-        currentPage: page,
-        totalPages: Math.ceil(total / limit),
-        totalItems: total,
-        hasNextPage: page < Math.ceil(total / limit),
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPageMeta({ page, limit, total }),
     };
   }
 
@@ -356,13 +345,7 @@ export class EngagementService {
       return {
         posts,
         bookmarkCount: total,
-        pagination: {
-          currentPage: page,
-          totalPages: Math.ceil(total / limit),
-          totalItems: total,
-          hasNextPage: page < Math.ceil(total / limit),
-          hasPrevPage: page > 1,
-        },
+        pagination: buildPageMeta({ page, limit, total }),
       };
     } catch (error) {
       console.log(error);
@@ -792,13 +775,7 @@ export class EngagementService {
 
     return {
       replies: newReplies,
-      pagination: {
-        currentPage: page,
-        totalPages: Math.ceil(total / limit),
-        totalItems: total,
-        hasNextPage: page < Math.ceil(total / limit),
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPageMeta({ page, limit, total }),
     };
   }
 
@@ -826,13 +803,7 @@ export class EngagementService {
         excludeExtraneousValues: true,
         exposeUnsetFields: true,
       }),
-      pagination: {
-        currentPage: page,
-        totalPages: Math.ceil(total / limit),
-        totalItems: total,
-        hasNextPage: page < Math.ceil(total / limit),
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPageMeta({ page, limit, total }),
     };
   }
   //TODO ==================== DELETE REPLY ====================
@@ -1069,13 +1040,7 @@ export class EngagementService {
         content: repost.content,
         repostedAt: repost.createdAt,
       })),
-      pagination: {
-        currentPage: page,
-        totalPages: Math.ceil(total / limit),
-        totalItems: total,
-        hasNextPage: page < Math.ceil(total / limit),
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPageMeta({ page, limit, total }),
     };
   }
 
@@ -1125,13 +1090,7 @@ export class EngagementService {
       return {
         posts,
         totalReposts: total,
-        pagination: {
-          currentPage: page,
-          totalPages: Math.ceil(total / limit),
-          totalItems: total,
-          hasNextPage: page < Math.ceil(total / limit),
-          hasPrevPage: page > 1,
-        },
+        pagination: buildPageMeta({ page, limit, total }),
       };
     } catch (error) {
       console.log(error);

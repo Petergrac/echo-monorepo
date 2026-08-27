@@ -1,4 +1,8 @@
-import { ApiConversation, ApiMessage, ApiUser } from "@/types/chat";
+import type {
+  ChatClientToServerEvents,
+  ChatServerToClientEvents,
+  SendMessage,
+} from "@echo/shared";
 import { io, Socket } from "socket.io-client";
 
 const CHAT_WS_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3000";
@@ -6,61 +10,10 @@ const CHAT_WS_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3000";
 //* Chat Socket instance
 let chatSocket: Socket | null = null;
 
-//* Event types specific to chat
-export type TypingEvent = {
-  conversationId: string;
-  userId: string;
-  username: string;
-  typing: boolean;
-};
-
-export type ReadReceiptEvent = {
-  conversationId: string;
-  userId: string;
-  messageIds: string[];
-};
-
-export type ReactionEvent = {
-  messageId: string;
-  reaction?: {
-    emoji: string;
-    userId: string;
-    reactedAt: string;
-  };
-  userId?: string;
-  emoji?: string;
-};
-
-export interface ChatWebSocketEventMap {
-  //* Server → Client events
-  connected: { message: string; userId: string };
-  joined_conversation: { conversationId: string };
-  new_message: { conversationId: string; message: ApiMessage };
-  message_notification: {
-    conversationId: string;
-    message: ApiMessage;
-    unreadCount: number;
-  };
-  user_typing: TypingEvent;
-  reaction_added: ReactionEvent;
-  reaction_removed: ReactionEvent;
-  messages_read: ReadReceiptEvent;
-  conversation_updated: ApiConversation;
-  user_joined: { conversationId: string; user: ApiUser };
-  user_left: { conversationId: string; userId: string };
-  error: { message: string };
-
-  join_conversation: { conversationId: string };
-  leave_conversation: { conversationId: string };
-  send_message: {
-    conversationId: string;
-    message: { content: string; type?: string; replyToId?: string };
-  };
-  typing_start: { conversationId: string };
-  typing_stop: { conversationId: string };
-  add_reaction: { messageId: string; emoji: string };
-  mark_read: { conversationId: string; messageIds: string[] };
-}
+//* Event types specific to chat — reconciled against what chat.gateway.ts actually
+//* emits/listens for (see @echo/shared's chat contract).
+export type ChatWebSocketEventMap = ChatClientToServerEvents &
+  ChatServerToClientEvents;
 
 //* 1. Initialize chat socket
 export const initializeChatSocket = (accessToken: string): Socket => {
@@ -118,11 +71,7 @@ export const leaveConversationRoom = (conversationId: string): void => {
 //* 7. Send message
 export const sendChatMessage = (
   conversationId: string,
-  message: {
-    content: string;
-    type?: string;
-    replyToId?: string;
-  },
+  message: SendMessage,
 ): void => {
   emitChatEvent("send_message", { conversationId, message });
 };

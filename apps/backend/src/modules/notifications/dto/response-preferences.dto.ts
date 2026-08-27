@@ -1,7 +1,8 @@
 import { Expose } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
+import { NotificationPreferencesDto } from '@echo/shared';
 
-export class NotificationPreferencesResponseDto {
+export class NotificationPreferencesResponseDto implements NotificationPreferencesDto {
   @ApiProperty({ description: 'Preferences ID' })
   @Expose()
   id: string;
@@ -84,10 +85,10 @@ export class NotificationPreferencesResponseDto {
 
   @ApiProperty({
     description: 'Delivery timing',
-    enum: ['immediate', 'off', 'scheduled'],
+    enum: ['immediate', 'digest', 'off'],
   })
   @Expose()
-  deliveryTiming: string;
+  deliveryTiming: 'immediate' | 'digest' | 'off';
 
   //* Muting preferences
   @ApiProperty({ description: 'List of muted user IDs' })

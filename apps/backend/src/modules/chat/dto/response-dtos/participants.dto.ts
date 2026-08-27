@@ -1,14 +1,9 @@
 import { Expose, Type } from 'class-transformer';
-import {
-  IsString,
-  IsBoolean,
-  IsNumber,
-  IsDate,
-  IsOptional,
-} from 'class-validator';
+import { IsString, IsBoolean, IsNumber, IsOptional } from 'class-validator';
 import { UserDto } from './user-response.dto';
+import { ParticipantDto as ParticipantContract } from '@echo/shared';
 
-export class ParticipantDto {
+export class ParticipantDto implements ParticipantContract {
   @Expose()
   @IsString()
   id: string;
@@ -27,8 +22,8 @@ export class ParticipantDto {
 
   @Expose()
   @IsOptional()
-  @IsDate()
-  joinedAt?: Date;
+  @IsString()
+  joinedAt?: string;
 
   @Expose()
   @IsOptional()

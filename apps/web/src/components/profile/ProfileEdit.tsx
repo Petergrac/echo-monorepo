@@ -137,7 +137,7 @@ export default function EditProfileDialog({
         <div className="overflow-y-auto max-h-[80vh]">
           {/* Banner Section */}
           <div className="relative h-48 bg-muted">
-            {user.avatar.length > 0 && (
+            {!!user.avatar && (
               <Image
                 src={user.avatar || "https://github.com/shadcn.png"}
                 className="w-full h-full object-cover"
@@ -156,7 +156,7 @@ export default function EditProfileDialog({
             <div className="relative inline-block">
               <div className="h-24 w-24 rounded-full border-4 border-background bg-muted overflow-hidden relative group cursor-pointer">
                 <label htmlFor="avatar-upload" className="cursor-pointer">
-                  {user.avatar.length > 0 ? (
+                  {user.avatar ? (
                     <Image
                       src={user.avatar}
                       alt="Avatar"

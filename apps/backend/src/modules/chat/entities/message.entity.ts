@@ -4,22 +4,9 @@ import { Conversation } from './conversation.entity';
 import { User } from '../../auth/entities/user.entity';
 import { MessageReadReceipt } from './message-read-receipt.entity';
 import { MessageReaction } from './message-reaction.entity';
+import { MessageStatus, MessageType } from '@echo/shared';
 
-export enum MessageType {
-  TEXT = 'text',
-  IMAGE = 'image',
-  VIDEO = 'video',
-  AUDIO = 'audio',
-  FILE = 'file',
-  SYSTEM = 'system', //? For system messages like "user joined"
-}
-
-export enum MessageStatus {
-  SENT = 'sent',
-  DELIVERED = 'delivered',
-  READ = 'read',
-  FAILED = 'failed',
-}
+export { MessageType, MessageStatus };
 
 @Entity()
 @Index(['conversation', 'createdAt']) //? For message history

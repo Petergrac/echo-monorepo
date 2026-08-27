@@ -1,7 +1,12 @@
 import { Expose, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  NotificationActorDto as NotificationActorContract,
+  NotificationDto,
+  NotificationType,
+} from '@echo/shared';
 
-export class NotificationActorDto {
+export class NotificationActorDto implements NotificationActorContract {
   @ApiProperty({ description: 'User ID' })
   @Expose()
   id: string;
@@ -19,20 +24,18 @@ export class NotificationActorDto {
   avatar: string;
 }
 
-export class NotificationResponseDto {
+export class NotificationResponseDto implements NotificationDto {
   @ApiProperty({ description: 'Notification ID' })
   @Expose()
   id: string;
 
   @ApiProperty({ description: 'When notification was created' })
   @Expose()
-  createdAt: Date;
+  createdAt: string;
 
-  @ApiProperty({
-    enum: ['LIKE', 'REPLY', 'REPOST', 'FOLLOW', 'MENTION', 'SYSTEM'],
-  })
+  @ApiProperty({ enum: NotificationType })
   @Expose()
-  type: string;
+  type: NotificationType;
 
   @ApiProperty({ type: NotificationActorDto })
   @Type(() => NotificationActorDto)

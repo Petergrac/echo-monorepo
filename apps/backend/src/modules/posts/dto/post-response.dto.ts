@@ -1,19 +1,20 @@
 import { Exclude, Expose, Type } from 'class-transformer';
+import { PostDto, PostVisibility } from '@echo/shared';
 import { MediaResponseDto } from './media-response.dto';
 import { UserResponseDto } from '../../auth/dto/user-response.dto';
 
-export class PostResponseDto {
+export class PostResponseDto implements PostDto {
   @Expose()
   id: string;
 
   @Expose()
-  content: string;
+  content: string | null;
 
   @Expose()
-  visibility: 'public' | 'followers' | 'private';
+  visibility: PostVisibility;
 
   @Expose()
-  createdAt: Date;
+  createdAt: string;
 
   @Expose()
   likeCount: number;

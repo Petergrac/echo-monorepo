@@ -12,6 +12,7 @@ import {
   NotificationsService,
 } from '../../notifications/services/notifications.service';
 import { NotificationType } from '../../notifications/entities/notification.entity';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 @Injectable()
 export class MentionService {
@@ -168,13 +169,7 @@ export class MentionService {
         mentions: plainToInstance(MentionResponseDto, mentions, {
           excludeExtraneousValues: true,
         }),
-        pagination: {
-          currentPage: page,
-          totalPages: Math.ceil(total / limit),
-          totalItems: total,
-          hasNextPage: page < Math.ceil(total / limit),
-          hasPrevPage: page > 1,
-        },
+        pagination: buildPageMeta({ page, limit, total }),
       };
     } catch (error) {
       this.logger.error(`Error getting user mentions: ${error.message}`);

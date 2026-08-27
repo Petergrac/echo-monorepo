@@ -1,7 +1,8 @@
 import { Expose } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { UserProfile } from '@echo/shared';
 
-export class UserResponseDto {
+export class UserResponseDto implements UserProfile {
   @ApiProperty({
     description: 'User ID',
     example: '550e8400-e29b-41d4-a716-446655440000',
@@ -63,14 +64,14 @@ export class UserResponseDto {
     example: '2024-01-01T00:00:00.000Z',
   })
   @Expose()
-  createdAt: Date;
+  createdAt: string;
 
   @ApiProperty({
     description: 'Last update date',
     example: '2024-01-01T00:00:00.000Z',
   })
   @Expose()
-  updatedAt: Date;
+  updatedAt: string;
 
   @ApiProperty({ description: 'Number of followers', example: 150 })
   @Expose()

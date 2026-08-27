@@ -18,6 +18,7 @@ import { UpdateUserDto } from './dto/update-user.dto';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { Follow } from './follow/entities/follow.entity';
+import { buildPageMeta } from '../../common/pagination/build-page-meta';
 
 @Injectable()
 export class UsersService {
@@ -316,13 +317,7 @@ export class UsersService {
         });
         return {
           users: usersTransformed,
-          pagination: {
-            totalPages: Math.ceil(totalUsers / limit),
-            currentPage: page,
-            hasPreviousPage: page > 1,
-            hasNextPage: page * limit < totalUsers,
-            totalItems: totalUsers,
-          },
+          pagination: buildPageMeta({ page, limit, total: totalUsers }),
         };
       } catch (error) {
         this.logger.log(`Failed to get users :`, error.message);

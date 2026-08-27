@@ -10,11 +10,9 @@ import { Reply } from '../../posts/entities/reply.entity';
 import { Repost } from '../../posts/entities/repost.entity';
 import { Mention } from '../../posts/entities/mention.entity';
 import { NotificationPreferences } from '../../notifications/entities/notification-preferences.entity';
+import { UserRole } from '@echo/shared';
 
-export enum UserRole {
-  USER = 'user',
-  ADMIN = 'admin',
-}
+export { UserRole };
 
 @Entity('users')
 export class User extends CoreEntity {

@@ -37,6 +37,7 @@ export class MentionController {
             totalItems: { type: 'number', example: 100 },
             hasNextPage: { type: 'boolean', example: true },
             hasPrevPage: { type: 'boolean', example: false },
+            limit: { type: 'number', example: 20 },
           },
         },
       },

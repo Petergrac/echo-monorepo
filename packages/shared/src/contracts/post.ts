@@ -1,0 +1,59 @@
+import { z } from 'zod';
+import { MediaResourceType, PostVisibility } from '../enums.js';
+import type { UserSummary } from './user.js';
+
+export const mediaDtoSchema = z.object({
+  id: z.string(),
+  mediaUrl: z.string(),
+  resourceType: z.nativeEnum(MediaResourceType),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  duration: z.number().optional(),
+  bytes: z.number().optional(),
+  format: z.string().optional(),
+});
+
+export type MediaDto = z.infer<typeof mediaDtoSchema>;
+
+export interface PostDto {
+  id: string;
+  content: string | null;
+  visibility: PostVisibility;
+  createdAt: string;
+  likeCount: number;
+  replyCount: number;
+  repostCount: number;
+  viewCount: number;
+  mediaCount: number;
+  author: UserSummary;
+  media: MediaDto[];
+  hasLiked: boolean;
+  hasBookmarked: boolean;
+  hasReposted: boolean;
+  hasReplied: boolean;
+  repostContent: string | null;
+}
+
+export interface ReplyDto {
+  id: string;
+  content: string;
+  createdAt: string;
+  replyCount: number;
+  postId: string;
+  directDescendantsCount: number;
+  parentReplyId: string | null;
+  author: UserSummary;
+  post?: PostDto;
+  media: MediaDto[];
+}
+
+export const createPostSchema = z.object({
+  content: z.string().max(200).optional(),
+  visibility: z.nativeEnum(PostVisibility),
+});
+
+export type CreatePost = z.infer<typeof createPostSchema>;
+
+export const updatePostSchema = createPostSchema.partial();
+
+export type UpdatePost = z.infer<typeof updatePostSchema>;

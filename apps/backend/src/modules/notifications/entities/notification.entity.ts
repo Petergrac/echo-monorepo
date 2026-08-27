@@ -3,15 +3,9 @@ import { CoreEntity } from '../../../common/entities/common.entity';
 import { User } from '../../auth/entities/user.entity';
 import { Post } from '../../posts/entities/post.entity';
 import { Reply } from '../../posts/entities/reply.entity';
+import { NotificationType } from '@echo/shared';
 
-export enum NotificationType {
-  LIKE = 'LIKE',
-  REPLY = 'REPLY',
-  REPOST = 'REPOST',
-  FOLLOW = 'FOLLOW',
-  MENTION = 'MENTION',
-  SYSTEM = 'SYSTEM',
-}
+export { NotificationType };
 
 @Entity()
 @Index(['recipient', 'read', 'createdAt'])

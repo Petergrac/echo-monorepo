@@ -3,16 +3,16 @@ import {
   IsString,
   IsOptional,
   IsNumber,
-  IsDate,
   IsArray,
   IsEnum,
   IsObject,
 } from 'class-validator';
 import { ConversationType } from '../../entities/conversation.entity';
+import { ConversationDto } from '@echo/shared';
 import { ParticipantDto } from './participants.dto';
 import { UserDto } from './user-response.dto';
 
-export class ConversationResponseDto {
+export class ConversationResponseDto implements ConversationDto {
   @Expose()
   @IsString()
   id: string;
@@ -42,8 +42,8 @@ export class ConversationResponseDto {
 
   @Expose()
   @IsOptional()
-  @IsDate()
-  lastMessageAt?: Date;
+  @IsString()
+  lastMessageAt?: string;
 
   @Expose()
   @IsOptional()
@@ -56,12 +56,12 @@ export class ConversationResponseDto {
   metadata?: Record<string, any>;
 
   @Expose()
-  @IsDate()
-  createdAt: Date;
+  @IsString()
+  createdAt: string;
 
   @Expose()
-  @IsDate()
-  updatedAt: Date;
+  @IsString()
+  updatedAt: string;
 
   @Expose()
   @Type(() => ParticipantDto)

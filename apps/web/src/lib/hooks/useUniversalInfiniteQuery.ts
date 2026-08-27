@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import api from "@/lib/api/axios";
-import { PaginationMeta } from "@/types/pagination-meta";
+import { PageMeta } from "@echo/shared";
 
 export function useUniversalInfiniteQuery<T>(
   queryKey: string[],
@@ -18,7 +18,7 @@ export function useUniversalInfiniteQuery<T>(
         const items = (Object.values(data).find(Array.isArray) as T[]) ?? [];
         return {
           items,
-          pagination: data.pagination as PaginationMeta,
+          pagination: data.pagination as PageMeta,
         };
       } catch (error) {
         throw error;

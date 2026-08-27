@@ -68,7 +68,7 @@ Each phase doc uses task checkboxes:
 | Phase | Status |
 |---|---|
 | 0 Monorepo foundation | `[x]` |
-| 1 Shared contract | `[ ]` |
+| 1 Shared contract | `[x]` |
 | 2 Database rewrite | `[ ]` |
 | 3 Media uploads | `[ ]` |
 | 4 Real-time & scale | `[ ]` |

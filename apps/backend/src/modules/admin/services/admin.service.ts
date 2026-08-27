@@ -23,6 +23,7 @@ import { plainToInstance } from 'class-transformer';
 import { PostResponseDto } from '../../posts/dto/post-response.dto';
 import { UserResponseDto } from '../../auth/dto/user-response.dto';
 import { ReplyResponseDto } from '../../posts/dto/reply-response.dto';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 @Injectable()
 export class AdminService {
@@ -277,13 +278,7 @@ export class AdminService {
 
       return {
         users,
-        pagination: {
-          currentPage: page,
-          totalPages: Math.ceil(total / limit),
-          totalItems: total,
-          hasNextPage: page < Math.ceil(total / limit),
-          hasPrevPage: page > 1,
-        },
+        pagination: buildPageMeta({ page, limit, total }),
         filters,
       };
     } catch (error) {
@@ -559,13 +554,7 @@ export class AdminService {
         posts: plainToInstance(PostResponseDto, posts, {
           excludeExtraneousValues: true,
         }),
-        pagination: {
-          currentPage: page,
-          totalPages: Math.ceil(total / limit),
-          totalItems: total,
-          hasNextPage: page < Math.ceil(total / limit),
-          hasPrevPage: page > 1,
-        },
+        pagination: buildPageMeta({ page, limit, total }),
         filters,
       };
     } catch (error) {

@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import { Volume2, Vibrate, Clock } from "lucide-react";
 import { NotPrefDto } from "@/types/notification";
+import type { NotificationDeliveryTiming } from "@echo/shared";
 
 interface UXPreferencesProps {
   preferences: NotPrefDto;
@@ -78,7 +79,7 @@ export default function UXPreferences({
           </div>
           <Select
             value={preferences.deliveryTiming}
-            onValueChange={(value) => {
+            onValueChange={(value: NotificationDeliveryTiming) => {
               onUpdate("deliveryTiming", value);
             }}
           >
@@ -87,7 +88,7 @@ export default function UXPreferences({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="immediate">Immediate</SelectItem>
-              <SelectItem value="scheduled">Scheduled</SelectItem>
+              <SelectItem value="digest">Digest</SelectItem>
               <SelectItem value="off">Off</SelectItem>
             </SelectContent>
           </Select>
@@ -100,12 +101,12 @@ export default function UXPreferences({
   );
 }
 
-function getDeliveryTimingDescription(timing: string): string {
+function getDeliveryTimingDescription(timing: NotificationDeliveryTiming): string {
   switch (timing) {
     case "immediate":
       return "Receive notifications immediately";
-    case "scheduled":
-      return "Receive notifications at scheduled times";
+    case "digest":
+      return "Receive a periodic digest of notifications";
     case "off":
       return "No notifications will be delivered";
     default:

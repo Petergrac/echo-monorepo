@@ -23,16 +23,12 @@ import { UploadApiResponse } from 'cloudinary';
 import { plainToInstance } from 'class-transformer';
 import { MessageResponseDto } from '../dto/response-dtos/message-response.dto';
 import { ReactionResponseDto } from '../dto/response-dtos/reaction-response.dto';
+import { PageMeta } from '@echo/shared';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 export interface PaginatedMessages {
   messages: Message[];
-  pagination: {
-    currentPage: number;
-    totalPages: number;
-    totalItems: number;
-    hasNextPage: boolean;
-    hasPrevPage: boolean;
-  };
+  pagination: PageMeta;
 }
 
 @Injectable()
@@ -231,13 +227,7 @@ export class MessagesService {
         messages: plainToInstance(MessageResponseDto, messages.reverse(), {
           excludeExtraneousValues: true,
         }), // Return in chronological order
-        pagination: {
-          currentPage: page,
-          totalPages: Math.ceil(total / limit),
-          totalItems: total,
-          hasNextPage: page < Math.ceil(total / limit),
-          hasPrevPage: page > 1,
-        },
+        pagination: buildPageMeta({ page, limit, total }),
       };
     } catch (error) {
       this.logger.error(

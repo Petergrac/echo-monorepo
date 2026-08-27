@@ -2,12 +2,9 @@ import { Entity, Column, ManyToOne, JoinColumn } from 'typeorm';
 import { Post } from './post.entity';
 import { Reply } from './reply.entity';
 import { CoreEntity } from '../../../common/entities/common.entity';
+import { MediaResourceType } from '@echo/shared';
 
-export enum MediaType {
-  IMAGE = 'image',
-  VIDEO = 'video',
-  GIF = 'gif',
-}
+export { MediaResourceType };
 
 @Entity()
 export class Media extends CoreEntity {
@@ -17,6 +14,9 @@ export class Media extends CoreEntity {
   @Column()
   mediaUrl: string;
 
+  // Stored as the raw string Cloudinary's `resource_type` returns (currently broader than
+  // MediaResourceType — e.g. 'raw'/'auto'). Narrowing this to a real MediaResourceType
+  // column, verified server-side against Cloudinary, is Phase 3 (media uploads) work.
   @Column()
   resourceType: string;
 

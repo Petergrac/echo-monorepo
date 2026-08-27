@@ -8,6 +8,7 @@ import { plainToInstance } from 'class-transformer';
 import { PostResponseDto } from '../dto/post-response.dto';
 import { PostStatusService } from './post-status.service';
 import { Follow } from '../../users/follow/entities/follow.entity';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 interface PostScore {
   post: Post;
@@ -101,12 +102,7 @@ export class FeedService {
 
       return {
         posts: postsWithStatus,
-        pagination: {
-          currentPage: page,
-          hasNextPage: scoredPosts.length > page * limit,
-          hasPrevPage: page > 1,
-          totalItems: allPosts.length,
-        },
+        pagination: buildPageMeta({ page, limit, total: allPosts.length }),
       };
     } catch (error) {
       console.error('Error in getAlgorithmicFeed:', error);
@@ -192,12 +188,15 @@ export class FeedService {
 
       return {
         posts: postsWithStatus,
+        // No COUNT query here (offset/limit fetch only) — hasNextPage/totalPages are a
+        // best-effort estimate from whether this page came back full, not a real total.
         pagination: {
           currentPage: page,
+          totalPages: page,
           totalItems: sortedPosts.length,
-          totalPages: sortedPosts.length / limit,
           hasNextPage: false,
           hasPrevPage: page > 1,
+          limit,
         },
       };
     } catch (error) {
@@ -260,12 +259,15 @@ export class FeedService {
 
       return {
         posts: postsWithStatus,
+        // No COUNT query here (offset/limit fetch only) — hasNextPage is inferred from
+        // whether this page came back full, not a real total.
         pagination: {
           currentPage: page,
+          totalPages: posts.length === limit ? page + 1 : page,
           totalItems: posts.length,
-          totalPages: posts.length / limit,
           hasNextPage: posts.length === limit,
           hasPrevPage: page > 1,
+          limit,
         },
       };
     } catch (error) {
@@ -327,11 +329,15 @@ export class FeedService {
 
         return {
           posts: postsWithStatus,
+          // No COUNT query here (offset/limit fetch only) — hasNextPage is inferred from
+          // whether this page came back full, not a real total.
           pagination: {
             currentPage: page,
+            totalPages: ownPosts.length === limit ? page + 1 : page,
             totalItems: ownPosts.length,
             hasNextPage: ownPosts.length === limit,
             hasPrevPage: page > 1,
+            limit,
             noFollowing: true,
           },
         };
@@ -386,12 +392,15 @@ export class FeedService {
 
       return {
         posts: postsWithStatus,
+        // No COUNT query here (offset/limit fetch only) — hasNextPage is inferred from
+        // whether this page came back full, not a real total.
         pagination: {
           currentPage: page,
+          totalPages: posts.length === limit ? page + 1 : page,
           totalItems: posts.length,
-          totalPages: posts.length / limit,
           hasNextPage: posts.length === limit,
           hasPrevPage: page > 1,
+          limit,
         },
       };
     } catch (error) {

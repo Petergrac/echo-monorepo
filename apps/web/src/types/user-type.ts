@@ -1,22 +1,9 @@
-export interface UserType {
-  id: string;
-  email: string;
-  username: string;
-  avatar: string;
-  firstName: string;
-  lastName: string;
-  bio?: string;
-  website?: string;
-  location?: string;
-  emailVerified: boolean;
-  createdAt: Date;
-  followersCount: string | number;
-  followingCount: string | number;
-  postCount: number;
-  isFollowing: boolean;
-  isAdmin?: boolean;
-}
+import type { UserProfile } from "@echo/shared";
 
+export type UserType = UserProfile & { isAdmin?: boolean };
+
+// Matches the shape follow.service.ts's getUserFollowers/getUserFollowing return:
+// a UserProfile enriched with the viewer's relationship to that user.
 export interface FollowType extends UserType {
   viewerFollows: boolean;
   followsViewer: boolean;

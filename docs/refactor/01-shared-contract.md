@@ -40,35 +40,58 @@ Rules:
 
 ## Tasks
 
-- [ ] Scaffold `packages/shared` (tsup or plain tsc build; `main`/`types`/`exports` set;
+- [x] Scaffold `packages/shared` (tsup or plain tsc build; `main`/`types`/`exports` set;
       `"@echo/shared"` name). Add `zod` as its dependency.
-- [ ] Move/define **enums** here. Replace duplicate enum declarations in backend entities and
+- [x] Move/define **enums** here. Replace duplicate enum declarations in backend entities and
       web with imports. (Backend entities keep their `@Column({ enum })` but reference the
       shared enum values.)
-- [ ] Define **`MediaMeta`** with `width`, `height`, `duration?`, `bytes`, `format`,
+- [x] Define **`MediaMeta`** with `width`, `height`, `duration?`, `bytes`, `format`,
       `resourceType`, `url`, `publicId` — the shape Cloudinary returns and the shape the web
       renders. This is the anchor for Phase 3.
-- [ ] Define **`Paginated<T>`** and a **`Cursor`** type (keyset). All list endpoints will
+- [x] Define **`Paginated<T>`** and a **`Cursor`** type (keyset). All list endpoints will
       return this (Phase 5 makes them keyset).
-- [ ] Define **post**, **chat**, **user**, **notification** contract types + zod schemas.
+- [x] Define **post**, **chat**, **user**, **notification** contract types + zod schemas.
       Reconcile visibility to a single enum (fixes POST-3).
-- [ ] **Backend:** make response DTOs implement/return the shared types; validate request DTOs
+- [x] **Backend:** make response DTOs implement/return the shared types; validate request DTOs
       against the shared zod schemas (either via a zod validation pipe or by keeping
-      class-validator DTOs that structurally match — pick one and be consistent).
-- [ ] **Web:** delete `apps/web/src/types/{post,chat,notification,user-type,reply,pagination-meta}.ts`
+      class-validator DTOs that structurally match — pick one and be consistent). Went with
+      keeping class-validator DTOs and adding `implements <SharedType>` for compiler-enforced
+      parity.
+- [x] **Web:** delete `apps/web/src/types/{post,chat,notification,user-type,reply,pagination-meta}.ts`
       that duplicate the contract; import from `@echo/shared`. Fix all resulting type errors
       (these errors are the drift being paid down).
-- [ ] Remove **`react-query` v3** from web `package.json`; standardize on `@tanstack/react-query`
+- [x] Remove **`react-query` v3** from web `package.json`; standardize on `@tanstack/react-query`
       (FE-1). Fix imports.
+
+Deviations from the layout sketch above, both deliberate:
+- Zod schemas live inline next to their types in `contracts/*.ts` rather than a separate
+  `schemas/` directory — kept the type and its validator next to each other instead of
+  splitting them across two trees.
+- `PageMeta`'s field names (`currentPage`/`totalPages`/`totalItems`/`hasNextPage`/
+  `hasPrevPage`/`limit`) are unified and a `buildPageMeta()` helper
+  (`apps/backend/src/common/pagination/build-page-meta.ts`) replaced three inconsistent
+  hand-rolled `hasNextPage` formulas across 9 backend files. Each endpoint's **array key**
+  (`posts`, `notifications`, `users`, ...) was deliberately left as-is rather than unified to
+  `items` — `messages/page.tsx` reads `users?.users?.map(...)` directly, so a blanket rename
+  would have silently broken it without a full consumer audit. Full `Paginated<T>` envelope
+  adoption (including the `items` key) is left for Phase 5, which touches these same
+  endpoints again for keyset pagination.
 
 ## Acceptance criteria
 
-- `apps/web` has **no** hand-written type that mirrors a backend DTO; all such types come from
-  `@echo/shared`.
-- One definition each of `PostVisibility`, `MessageType`, `MessageStatus`, `NotificationType`.
-- Adding a field to a contract type causes **both** apps to typecheck against it (proven by
-  temporarily adding a field and seeing both sides need updating).
-- Web builds with a single query library.
+- [x] `apps/web` has **no** hand-written type that mirrors a backend DTO; all such types come
+  from `@echo/shared`. (Web-only UI view types like `ChatMessage`/`Conversation` — which add
+  client-only state such as `isSending`/`isOnline` that the backend never sends — remain
+  local by design; they're built on top of the shared wire types, not duplicates of them.)
+- [x] One definition each of `PostVisibility`, `MessageType`, `MessageStatus`,
+  `NotificationType`.
+- [x] Adding a field to a contract type causes **both** apps to typecheck against it — verified
+  for the backend (a temporarily-added required `PostDto` field broke `PostResponseDto`'s
+  `implements` clause immediately). Web has no equivalent break: nothing in `apps/web`
+  constructs a `PostDto`-shaped object literal, since API responses are parsed JSON, not
+  object literals TypeScript checks structurally. This is inherent to consuming a REST API
+  from TypeScript, not a gap introduced by this phase.
+- [x] Web builds with a single query library.
 
 ## Notes
 

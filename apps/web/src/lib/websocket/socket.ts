@@ -1,3 +1,7 @@
+import type {
+  NotificationClientToServerEvents,
+  NotificationServerToClientEvents,
+} from "@echo/shared";
 import { io, Socket } from "socket.io-client";
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3000";
@@ -5,38 +9,12 @@ const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3000";
 //* Socket instance (will be initialized in the provider)
 let socket: Socket | null = null;
 
-//* Event types
-export type NotificationEvent = {
-  id: string;
-  type: "like" | "reply" | "repost" | "follow" | "mention" | "system" | "post";
-  title: string;
-  message: string;
-  read: boolean;
-  createdAt: string;
-  metadata?: Record<string, object>;
-};
-
-export type OnlineStatusEvent = {
-  userId: string;
-  isOnline: boolean;
-};
-
-export type WebSocketEventMap = {
-  //* Server → Client events
-  connected: { message: string; userId: string };
-  new_notification: NotificationEvent;
-  unread_count: { count: number };
-  notification_marked_as_read: NotificationEvent;
-  mark_all_as_read: { message?: string };
-  online_status: OnlineStatusEvent[];
-  pong: { timestamp: number };
-  error: { message: string };
-
-  //* Client → Server events (acknowledgments)
-  get_my_preferences_response: object;
-  check_permission_response: { allowed: boolean };
-  reset_notifications_response: object;
-};
+//* Event types — reconciled against what notifications.gateway.ts actually emits/listens
+//* for (see @echo/shared's notification contract). `get_muted_users`/`reset_notifications`/
+//* `check_permission` are ack-style handlers (a return value, not a separate emitted event)
+//* and are intentionally not modeled here.
+export type WebSocketEventMap = NotificationClientToServerEvents &
+  NotificationServerToClientEvents;
 
 //* 1.Initialize socket with auth
 export const initializeSocket = (accessToken: string): Socket => {

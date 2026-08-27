@@ -8,6 +8,7 @@ import { plainToInstance } from 'class-transformer';
 import { TagResponseDto } from '../dto/hashtag-response.dto';
 import { PostResponseDto } from '../dto/post-response.dto';
 import { PostStatusService } from './post-status.service';
+import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 @Injectable()
 export class HashtagService {
@@ -163,7 +164,7 @@ export class HashtagService {
       if (!tag) {
         return {
           posts: [],
-          pagination: { currentPage: page, totalPages: 0, totalItems: 0 },
+          pagination: buildPageMeta({ page, limit, total: 0 }),
         };
       }
 
@@ -212,13 +213,7 @@ export class HashtagService {
         posts: plainToInstance(PostResponseDto, postsWithStatus, {
           excludeExtraneousValues: true,
         }),
-        pagination: {
-          currentPage: page,
-          totalPages: Math.ceil(total / limit),
-          totalItems: total,
-          hasNextPage: page < Math.ceil(total / limit),
-          hasPrevPage: page > 1,
-        },
+        pagination: buildPageMeta({ page, limit, total }),
       };
     } catch (error) {
       this.logger.error(`Error getting hashtag posts: ${error.message}`);

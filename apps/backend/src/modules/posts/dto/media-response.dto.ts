@@ -1,6 +1,7 @@
 import { Exclude, Expose } from 'class-transformer';
+import { MediaDto, MediaResourceType } from '@echo/shared';
 
-export class MediaResponseDto {
+export class MediaResponseDto implements MediaDto {
   @Expose()
   id: string;
 
@@ -8,7 +9,7 @@ export class MediaResponseDto {
   mediaUrl: string;
 
   @Expose()
-  resourceType: 'image' | 'gif';
+  resourceType: MediaResourceType;
 
   @Exclude()
   publicId: string;

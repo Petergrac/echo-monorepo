@@ -1,7 +1,8 @@
 import { Expose } from 'class-transformer';
 import { IsString, IsOptional } from 'class-validator';
+import { ReactionDto } from '@echo/shared';
 
-export class ReactionResponseDto {
+export class ReactionResponseDto implements ReactionDto {
   @Expose()
   @IsString()
   id: string;
@@ -19,7 +20,7 @@ export class ReactionResponseDto {
   userId: string;
 
   @Expose()
-  reactedAt: Date;
+  reactedAt: string;
 
   @Expose()
   @IsOptional()

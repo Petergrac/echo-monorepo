@@ -3,11 +3,9 @@ import { CoreEntity } from '../../../common/entities/common.entity';
 import { ConversationParticipant } from './conversation-participant.entity';
 import { Message } from './message.entity';
 import { User } from '../../auth/entities/user.entity';
+import { ConversationType } from '@echo/shared';
 
-export enum ConversationType {
-  DIRECT = 'direct',
-  GROUP = 'group',
-}
+export { ConversationType };
 
 @Entity()
 @Index(['lastMessageAt']) //? For sorting conversations

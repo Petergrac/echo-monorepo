@@ -1,82 +1,30 @@
-export interface ApiUser {
-  id: string;
-  username: string;
-  firstName: string;
-  lastName?: string;
-  avatar?: string;
-  bio?: string;
-  createdAt?: string;
-}
+import type {
+  ConversationDto,
+  MessageDto,
+  MessageMediaDto,
+  ParticipantDto,
+  ReactionDto,
+  ReadReceiptDto,
+  UserSummary,
+} from "@echo/shared";
 
-export interface ApiParticipant {
-  id: string;
-  userId: string;
-  isActive: boolean;
-  isAdmin: boolean;
-  joinedAt?: string;
-  unreadCount?: number;
-  notificationsEnabled: boolean;
-  user: ApiUser;
-}
+// Wire-shape aliases onto the shared contract — kept under their existing local names so
+// the rest of the app doesn't need a rename sweep.
+export type ApiUser = UserSummary;
+export type ApiParticipant = ParticipantDto;
+export type ApiConversation = ConversationDto;
+export type ApiReaction = ReactionDto;
+export type ApiReadReceipt = ReadReceiptDto;
+export type ApiMessage = MessageDto;
+export type MediaInfo = MessageMediaDto;
 
-export interface ApiConversation {
-  id: string;
-  type: "direct" | "group";
-  name?: string;
-  avatar?: string;
-  messageCount: number;
-  unreadCount?: number;
-  lastMessageAt?: string;
-  lastMessageId?: string;
-  metadata?: Record<string, object>;
-  createdAt: string;
-  updatedAt: string;
-  participants: ApiParticipant[];
-  createdBy: ApiUser;
-}
-
-export interface ApiReaction {
-  id: string;
-  emoji: string;
-  userId: string;
-  reactedAt: string;
-}
-
-export interface ApiReadReceipt {
-  userId: string;
-  readAt: string;
-}
-
-export interface ApiMessage {
-  id: string;
-  content: string;
-  type: "text" | "image" | "video" | "audio" | "file" | "gif";
-  status: "sent" | "delivered" | "read";
-  conversationId: string;
-  sender: ApiUser;
-  replyTo?: ApiMessage;
-  media?: MediaInfo;
-  reactions: ApiReaction[];
-  readReceipts: ApiReadReceipt[];
-  metadata?: Record<string, object>;
-  createdAt: string;
-  updatedAt: string;
-  deletedForUserAt?: string;
-  deletedForUserId?: string;
-}
-export interface MediaInfo{
-  url: string;
-  type: string;
-  size: number;
-  width: number;
-  height: number;
-  fileSize: number;
-}
+// UI-only view types: `mapper.ts` maps the wire types above onto these, layering in
+// client-only state (isSending/isError/isOnline) the backend never sends.
 export interface ChatMessage {
   id: string;
   content: string;
   type: ChatType;
-  status: "sent" | "delivered" | "read";
+  status: "sent" | "delivered" | "read" | "failed";
   sender: {
     id: string;
     username: string;
@@ -99,7 +47,10 @@ export interface MessageReaction {
   userId: string;
   reactedAt: string;
 }
-export type ChatType = "text" | "image" | "video" | "audio" | "file" | "gif";
+
+// A gif is an IMAGE message whose media.resourceType is GIF, not its own message type —
+// "system" added for MessageType.SYSTEM, which this union was missing entirely.
+export type ChatType = "text" | "image" | "video" | "audio" | "file" | "system";
 
 export interface ConversationParticipant {
   id: string;
@@ -126,10 +77,4 @@ export interface Conversation {
   updatedAt: string;
   isOnline: boolean;
   participants: ConversationParticipant[];
-}
-
-export interface MessageReaction {
-  emoji: string;
-  userId: string;
-  reactedAt: string;
 }

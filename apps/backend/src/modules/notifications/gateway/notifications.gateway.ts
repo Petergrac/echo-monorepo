@@ -193,7 +193,7 @@ export class NotificationsGateway
       const unreadCount = await this.notificationsService.getUnreadCount(
         user.sub,
       );
-      client.emit('unread_count', { counts: unreadCount });
+      client.emit('unread_count', { count: unreadCount });
     } catch (error) {
       this.logger.error(`Error marking notification as read:`, error);
       client.emit('error', { message: 'Failed to mark notification as read' });
@@ -210,7 +210,7 @@ export class NotificationsGateway
 
       //* 2.Send Confirmation
       client.emit('mark_all_as_read', {
-        result,
+        updatedCount: result.updatedCount,
       });
       //* 3.Update Unread count
       client.emit('unread_count', {

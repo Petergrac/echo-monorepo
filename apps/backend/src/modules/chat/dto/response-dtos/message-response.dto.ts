@@ -2,13 +2,17 @@ import { Expose, Type } from 'class-transformer';
 import {
   IsString,
   IsOptional,
-  IsDate,
   IsEnum,
   IsArray,
   IsObject,
 } from 'class-validator';
 import { UserDto } from './user-response.dto';
 import { MessageStatus, MessageType } from '../../entities/message.entity';
+import {
+  MessageDto,
+  ReactionDto as ReactionContract,
+  ReadReceiptDto as ReadReceiptContract,
+} from '@echo/shared';
 
 class MediaInfo {
   @Expose()
@@ -25,7 +29,7 @@ class MediaInfo {
   fileSize: number;
 }
 
-export class ReactionDto {
+export class ReactionDto implements ReactionContract {
   @Expose()
   @IsString()
   id: string;
@@ -39,21 +43,21 @@ export class ReactionDto {
   userId: string;
 
   @Expose()
-  @IsDate()
-  reactedAt: Date;
+  @IsString()
+  reactedAt: string;
 }
 
-export class ReadReceiptDto {
+export class ReadReceiptDto implements ReadReceiptContract {
   @Expose()
   @IsString()
   userId: string;
 
   @Expose()
-  @IsDate()
-  readAt: Date;
+  @IsString()
+  readAt: string;
 }
 
-export class MessageResponseDto {
+export class MessageResponseDto implements MessageDto {
   @Expose()
   @IsString()
   id: string;
@@ -104,17 +108,17 @@ export class MessageResponseDto {
   metadata?: Record<string, any>;
 
   @Expose()
-  @IsDate()
-  createdAt: Date;
+  @IsString()
+  createdAt: string;
 
   @Expose()
-  @IsDate()
-  updatedAt: Date;
+  @IsString()
+  updatedAt: string;
 
   @Expose()
   @IsOptional()
-  @IsDate()
-  deletedForUserAt?: Date;
+  @IsString()
+  deletedForUserAt?: string;
 
   @Expose()
   @IsOptional()

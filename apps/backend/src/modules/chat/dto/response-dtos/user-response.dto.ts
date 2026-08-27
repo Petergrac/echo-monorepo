@@ -1,7 +1,8 @@
 import { Expose } from 'class-transformer';
 import { IsString, IsOptional, IsDate } from 'class-validator';
+import { UserSummary } from '@echo/shared';
 
-export class UserDto {
+export class UserDto implements UserSummary {
   @Expose()
   @IsString()
   id: string;
@@ -15,9 +16,8 @@ export class UserDto {
   firstName: string;
 
   @Expose()
-  @IsOptional()
   @IsString()
-  lastName?: string;
+  lastName: string;
 
   @Expose()
   @IsOptional()

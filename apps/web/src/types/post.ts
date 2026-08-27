@@ -1,31 +1,10 @@
-export interface Media {
-  id: string;
-  mediaUrl: string;
-  resourceType: string;
-}
-export interface Post {
+import type { MediaDto, PostDto } from "@echo/shared";
+
+export type Media = MediaDto;
+
+// Client-computed fields (mute state, follow-of-author state) layered on top of the
+// shared wire contract — not part of PostResponseDto.
+export interface Post extends PostDto {
   isMuted: boolean;
-  id: string;
-  content: string;
-  visibility: string;
-  createdAt: string;
-  likeCount: number;
-  replyCount: number;
-  repostCount: number;
-  viewCount: number;
-  mediaCount: number;
-  media: Media[];
-  hasLiked: boolean;
-  hasReposted: boolean;
-  hasBookmarked: boolean;
-  repostContent: string | null;
-  hasReplied?: boolean;
   isFollowingAuthor: boolean;
-  author?: {
-    id: string;
-    username: string;
-    firstName: string;
-    lastName: string;
-    avatar?: string;
-  };
 }

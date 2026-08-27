@@ -75,7 +75,7 @@ const ProfileMedia = ({ user }: { user: UserType }) => {
         onClick={() => {
           setPreview(true);
           setPrev({
-            url: user.avatar ?? null,
+            url: user.avatar ?? "",
             type: "banner",
           });
         }}

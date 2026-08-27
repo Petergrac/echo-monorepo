@@ -75,7 +75,7 @@ export default function FollowDropDown({
       <CardHeader>
         <CardTitle>
           <Image
-            src={user.avatar}
+            src={user.avatar || "https://github.com/shadcn.png"}
             alt="avatar"
             className="rounded-full cursor-pointer"
             width={50}
