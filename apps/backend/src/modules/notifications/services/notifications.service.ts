@@ -29,6 +29,8 @@ export interface CreateNotificationData {
   actorId: string;
   postId?: string;
   replyId?: string;
+  conversationId?: string;
+  messageId?: string;
   metadata?: {
     content: string;
   };
@@ -120,6 +122,7 @@ export class NotificationsService {
           actor: { id: data.actorId },
           post: data.postId ? { id: data.postId } : IsNull(),
           reply: data.replyId ? { id: data.replyId } : IsNull(),
+          message: data.messageId ? { id: data.messageId } : IsNull(),
           createdAt: MoreThan(fiveMinutesAgo),
         },
       });
@@ -142,6 +145,12 @@ export class NotificationsService {
         actor: { id: data.actorId },
         post: data.postId ? { id: data.postId } : undefined,
         reply: data.replyId ? { id: data.replyId } : undefined,
+        conversation: data.conversationId
+          ? { id: data.conversationId }
+          : undefined,
+        message: data.messageId ? { id: data.messageId } : undefined,
+        conversationId: data.conversationId,
+        messageId: data.messageId,
 
         metadata: data.metadata || {},
       });
@@ -328,6 +337,33 @@ export class NotificationsService {
       throw error;
     } finally {
       await queryRunner.release();
+    }
+  }
+
+  //TODO ==================== MARK CONVERSATION NOTIFICATIONS AS READ ====================
+  /** Called when a user marks a conversation's messages as read (CLAUDE.md DRY: one
+   * read-cursor concept, not two independently-drifting counters). */
+  async markConversationNotificationsAsRead(
+    userId: string,
+    conversationId: string,
+  ): Promise<void> {
+    const result = await this.notificationRepo.update(
+      {
+        recipientId: userId,
+        conversationId,
+        type: NotificationType.MESSAGE,
+        read: false,
+      },
+      { read: true },
+    );
+
+    if (result.affected) {
+      const unreadCount = await this.getUnreadCount(userId);
+      this.notificationGateway
+        .pushUnreadCount(userId, unreadCount)
+        .catch((error) => {
+          this.logger.error('Failed to push unread count', error);
+        });
     }
   }
 

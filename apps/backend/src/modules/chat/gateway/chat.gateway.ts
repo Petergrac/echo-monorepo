@@ -20,7 +20,8 @@ import { JoinConversationDto } from '../dto/join-conversation.dto';
 import { getCorsOrigins } from '../../../common/config/cors-origins';
 import { RedisService } from '../../../common/redis/redis.service';
 import { PresenceService } from '../../../common/redis/presence.service';
-import type { SendMessageAck } from '@echo/shared';
+import { NotificationsService } from '../../notifications/services/notifications.service';
+import type { SendMessageAck, MessageDto } from '@echo/shared';
 
 const MAX_SOCKET_LIFETIME_MS = 30 * 60 * 1000;
 
@@ -62,6 +63,7 @@ export class ChatGateway
     private readonly messagesService: MessagesService,
     private readonly redisService: RedisService,
     private readonly presenceService: PresenceService,
+    private readonly notificationsService: NotificationsService,
 
     //*Repositories
     @InjectRepository(User)
@@ -204,36 +206,15 @@ export class ChatGateway
           data.message,
         );
 
-      //* 2.Get conversation participants
-      const conversation = await this.chatService.getConversation(
+      //* 2-4. Broadcast to the room + notify participants not currently viewing it —
+      //*      shared with the HTTP send path (POST conversations/:id/messages) so
+      //*      media sends (which go over HTTP, see MEDIA-4) also reach other clients live.
+      await this.broadcastNewMessage(
         data.conversationId,
         socket.user.userId,
+        message,
+        recipientUnreadCounts,
       );
-      const participantIds = conversation.participants
-        .filter((p) => p.isActive && p.userId !== socket.user.userId)
-        .map((p) => p.userId);
-
-      //* 3.Emit message to all participants in the conversation
-      this.server
-        .to(`conversation:${data.conversationId}`)
-        .emit('new_message', {
-          conversationId: data.conversationId,
-          message: message,
-        });
-      //* 4.Notify participants who are not in the conversation room
-      for (const participantId of participantIds) {
-        const isInRoom = await this.isUserInConversationRoom(
-          participantId,
-          data.conversationId,
-        );
-        if (!isInRoom) {
-          this.server.to(`user:${participantId}`).emit('message_notification', {
-            conversationId: data.conversationId,
-            message: message,
-            unreadCount: recipientUnreadCounts[participantId] ?? 1,
-          });
-        }
-      }
 
       this.logger.log(
         `Message sent in conversation ${data.conversationId} by user ${socket.user.userId}`,
@@ -248,6 +229,47 @@ export class ChatGateway
     } catch (error) {
       this.logger.error(`Error sending message: ${error.message}`);
       return { error: 'Failed to send message' };
+    }
+  }
+
+  /**
+   * Broadcasts a persisted message to its conversation room and notifies
+   * participants who aren't currently in it — the one place this happens,
+   * called by both the socket `send_message` handler and the HTTP fallback
+   * (`ChatController.sendMessage`), so neither path leaves the other's
+   * participants without a live update.
+   */
+  async broadcastNewMessage(
+    conversationId: string,
+    senderId: string,
+    message: MessageDto,
+    recipientUnreadCounts: Record<string, number>,
+  ): Promise<void> {
+    const conversation = await this.chatService.getConversation(
+      conversationId,
+      senderId,
+    );
+    const participantIds = conversation.participants
+      .filter((p) => p.isActive && p.userId !== senderId)
+      .map((p) => p.userId);
+
+    this.server.to(`conversation:${conversationId}`).emit('new_message', {
+      conversationId,
+      message,
+    });
+
+    for (const participantId of participantIds) {
+      const isInRoom = await this.isUserInConversationRoom(
+        participantId,
+        conversationId,
+      );
+      if (!isInRoom) {
+        this.server.to(`user:${participantId}`).emit('message_notification', {
+          conversationId,
+          message,
+          unreadCount: recipientUnreadCounts[participantId] ?? 1,
+        });
+      }
     }
   }
 
@@ -350,6 +372,10 @@ export class ChatGateway
         data.conversationId,
         socket.user.userId,
         data.messageIds,
+      );
+      await this.notificationsService.markConversationNotificationsAsRead(
+        socket.user.userId,
+        data.conversationId,
       );
 
       //* 1.Notify other participants that messages were read

@@ -120,15 +120,19 @@ export const useSendMessage = () => {
       type = "text",
       replyToId,
       file,
+      onProgress,
     }: {
       conversationId: string;
       content: string;
       type?: string;
       replyToId?: string;
       file?: File;
+      onProgress?: (percent: number) => void;
     }) => {
       //* Upload the attachment directly to Cloudinary first, then send metadata-only JSON
-      const media = file ? await uploadMediaFile("chat", file) : undefined;
+      const media = file
+        ? await uploadMediaFile("chat", file, onProgress)
+        : undefined;
 
       const response = await api.post(`chat/conversations/${conversationId}/messages`, {
         content,

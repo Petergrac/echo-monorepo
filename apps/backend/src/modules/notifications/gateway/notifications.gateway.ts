@@ -161,6 +161,13 @@ export class NotificationsGateway
       message: 'All notifications have been deleted',
     });
   }
+
+  /** Pushes a fresh unread count without a corresponding `new_notification` event —
+   * used when notifications are marked read from outside this gateway (e.g. chat). */
+  pushUnreadCount(userId: string, count: number): Promise<void> {
+    this.server.to(`user:${userId}`).emit('unread_count', { count });
+    return Promise.resolve();
+  }
   //TODO ================ SEND NOTIFICATION TO SINGLE USER =====================
   async sendNotificationToUser(userId: string, notification: any) {
     try {

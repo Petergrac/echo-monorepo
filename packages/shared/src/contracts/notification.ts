@@ -14,6 +14,8 @@ export interface NotificationDto {
   actor: NotificationActorDto;
   postId?: string;
   replyId?: string;
+  conversationId?: string;
+  messageId?: string;
   read: boolean;
 }
 

@@ -36,7 +36,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <link rel="icon" href="/echoIcon.png" />
       <body
-        className={`${geistSans.variable} w-full flex justify-center h-screen overflow-hidden ${geistMono.variable} antialiased`}
+        className={`${geistSans.variable} w-full  mx-auto justify-center h-screen overflow-hidden ${geistMono.variable} antialiased`}
       >
         {" "}
         <ThemeProvider
@@ -49,7 +49,7 @@ export default function RootLayout({
             <QueryProvider>
               <NotificationPermission />
               <SidebarProvider>
-                <div className="flex w-full max-w-[1400px] justify-center">
+                <div className="flex justify-center w-full mx-auto md:max-w-120">
                   <div className="sm:hidden">
                     <Sidebar />
                   </div>

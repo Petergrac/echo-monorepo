@@ -4,7 +4,7 @@ import { WhoToFollow } from "../rightBar/WhoToFollow";
 
 const RightBar = () => {
   return (
-    <aside className="border-l border-zinc-200 dark:border-zinc-800 overflow-y-auto pb-20 px-6 pt-2 min-w-80 max-w-[400px] shrink-0 hidden md:flex flex-col gap-4">
+    <aside className="border-l border-zinc-200 dark:border-zinc-800 overflow-y-auto pb-20 px-6 pt-2 max-w-100 shrink-0 hidden md:flex flex-col gap-4">
       <div className="sticky top-0 bg-background/80 backdrop-blur-md pt-1 pb-2 z-10">
         <SearchBar />
       </div>

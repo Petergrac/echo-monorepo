@@ -83,6 +83,12 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
           }
         }),
       );
+
+      //* Chat already shows its own toast/sound for a new message
+      //* (message_notification, in chat-store.ts) — bell notifications for
+      //* MESSAGE only update the badge/list here, not a second toast.
+      if (notification.type === "MESSAGE") return;
+
       const soundEnabled = get().soundEnabled;
       if (soundEnabled) {
         soundManager.play("./notification-sound.wav", 1);
@@ -317,6 +323,8 @@ function getNotificationTitle(notification: Notification): string {
       return `${actorName} followed you`;
     case "MENTION":
       return `${actorName} mentioned you`;
+    case "MESSAGE":
+      return `${actorName} sent you a message`;
     case "SYSTEM":
       return "System notification";
     default:
@@ -336,6 +344,8 @@ function getNotificationBody(notification: Notification): string {
       return "Click to view their profile";
     case "MENTION":
       return "Click to view the post";
+    case "MESSAGE":
+      return "Click to view the conversation";
     case "SYSTEM":
       return "Check your notifications for details";
     default:

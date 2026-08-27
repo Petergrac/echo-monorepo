@@ -143,6 +143,8 @@ export class ChatService {
         )
         .leftJoinAndSelect('conversation.participants', 'allParticipants')
         .leftJoinAndSelect('allParticipants.user', 'user')
+        .leftJoinAndSelect('conversation.lastMessage', 'lastMessage')
+        .leftJoinAndSelect('lastMessage.sender', 'lastMessageSender')
         .where('participant.isActive = :isActive', { isActive: true })
         .andWhere('conversation.lastMessageAt IS NOT NULL')
         .orderBy('conversation.lastMessageAt', 'DESC')
@@ -172,6 +174,8 @@ export class ChatService {
       .leftJoinAndSelect('conversation.participants', 'participant')
       .leftJoinAndSelect('participant.user', 'user')
       .leftJoinAndSelect('conversation.createdBy', 'createdBy')
+      .leftJoinAndSelect('conversation.lastMessage', 'lastMessage')
+      .leftJoinAndSelect('lastMessage.sender', 'lastMessageSender')
       .where('conversation.id = :conversationId', { conversationId })
       .andWhere(
         `

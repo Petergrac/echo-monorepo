@@ -36,8 +36,19 @@ const LIMITS: Record<UploadKind, KindLimits> = {
       'video/mp4',
       'video/quicktime',
       'video/webm',
+      //* The file input's `accept="audio/*"` is permissive, so the allow-list needs
+      //* to cover what browsers actually report for common audio files/recordings,
+      //* not just mp3 — a mismatch here rejects a mechanically-successful upload
+      //* right after the fact (see MEDIA-4 verification in message.service.ts).
       'audio/mp3',
       'audio/mpeg',
+      'audio/wav',
+      'audio/x-wav',
+      'audio/mp4',
+      'audio/m4a',
+      'audio/x-m4a',
+      'audio/ogg',
+      'audio/webm',
     ],
   },
 };

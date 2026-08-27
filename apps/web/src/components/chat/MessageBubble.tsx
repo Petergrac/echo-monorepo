@@ -45,7 +45,10 @@ export function MessageBubble({
   };
 
   const handleReply = () => {
-    if (setReplyToMessage) {
+    //* A message still "Sending..." only has a client-generated temp id — it was
+    //* never persisted, so replying to it now would send a replyToId the server
+    //* can't find. Wait for the real echo (isSending false) before allowing reply.
+    if (setReplyToMessage && !message.isSending) {
       setReplyToMessage(message as unknown as ChatMessage);
     }
   };
@@ -221,6 +224,7 @@ export function MessageBubble({
             variant="ghost"
             size="icon"
             className="h-6 w-6"
+            disabled={message.isSending}
             onClick={handleReply}
           >
             <Reply className="h-3 w-3" />

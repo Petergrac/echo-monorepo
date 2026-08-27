@@ -3,6 +3,7 @@
 import {
   Heart,
   MessageSquare,
+  MessageCircle,
   Repeat2,
   UserPlus,
   AtSign,
@@ -26,6 +27,7 @@ const notificationIcons: Record<string, React.ReactNode> = {
   REPOST: <Repeat2 className="h-4 w-4 text-green-500" />,
   FOLLOW: <UserPlus className="h-4 w-4 text-purple-500" />,
   MENTION: <AtSign className="h-4 w-4 text-orange-500" />,
+  MESSAGE: <MessageCircle className="h-4 w-4 text-teal-500" />,
   SYSTEM: <AlertCircle className="h-4 w-4 text-yellow-500" />,
 };
 
@@ -35,6 +37,7 @@ const notificationMessages: Record<string, (actorName: string) => string> = {
   REPOST: (actorName) => `${actorName} reposted your post`,
   FOLLOW: (actorName) => `${actorName} followed you`,
   MENTION: (actorName) => `${actorName} mentioned you`,
+  MESSAGE: (actorName) => `${actorName} sent you a message`,
   SYSTEM: () => "System notification",
 };
 
@@ -64,6 +67,8 @@ export function NotificationItem({
       window.location.href = `/posts/${notification.postId}`;
     } else if (notification.type === "FOLLOW") {
       window.location.href = `/profile/${notification.actor.id}`;
+    } else if (notification.type === "MESSAGE" && notification.conversationId) {
+      window.location.href = `/messages/${notification.conversationId}`;
     }
   };
 

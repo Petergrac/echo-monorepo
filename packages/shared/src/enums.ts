@@ -37,6 +37,7 @@ export enum NotificationType {
   REPOST = 'REPOST',
   FOLLOW = 'FOLLOW',
   MENTION = 'MENTION',
+  MESSAGE = 'MESSAGE',
   SYSTEM = 'SYSTEM',
 }
 

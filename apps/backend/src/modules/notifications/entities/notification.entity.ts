@@ -3,6 +3,8 @@ import { CoreEntity } from '../../../common/entities/common.entity';
 import { User } from '../../auth/entities/user.entity';
 import { Post } from '../../posts/entities/post.entity';
 import { Reply } from '../../posts/entities/reply.entity';
+import { Conversation } from '../../chat/entities/conversation.entity';
+import { Message } from '../../chat/entities/message.entity';
 import { NotificationType } from '@echo/shared';
 
 export { NotificationType };
@@ -44,6 +46,18 @@ export class Notification extends CoreEntity {
 
   @Column({ nullable: true })
   replyId: string;
+
+  @ManyToOne(() => Conversation, { onDelete: 'CASCADE', nullable: true })
+  conversation: Conversation;
+
+  @Column({ nullable: true })
+  conversationId: string;
+
+  @ManyToOne(() => Message, { onDelete: 'CASCADE', nullable: true })
+  message: Message;
+
+  @Column({ nullable: true })
+  messageId: string;
 
   @Column({ default: false })
   read: boolean;

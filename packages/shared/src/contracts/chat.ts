@@ -69,6 +69,7 @@ export interface ConversationDto {
   unreadCount?: number;
   lastMessageAt?: string;
   lastMessageId?: string;
+  lastMessage?: MessageDto;
   metadata?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;

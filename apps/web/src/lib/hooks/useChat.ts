@@ -3,6 +3,9 @@ import { useEffect, useCallback, useRef, useState } from "react";
 import { useConversations, useSendMessage } from "./api/chat";
 import { ChatMessage, ChatType, Conversation } from "@/types/chat";
 import { useCurrentUser } from "@/stores/useStore";
+import { mapConversation } from "@/lib/mapper";
+import { toast } from "sonner";
+import { isAxiosError } from "axios";
 
 export const useChat = () => {
   const {
@@ -34,7 +37,7 @@ export const useChat = () => {
   //* Sync conversations from API
   useEffect(() => {
     if (conversationsData?.conversations) {
-      setConversations(conversationsData.conversations);
+      setConversations(conversationsData.conversations.map(mapConversation));
     }
   }, [conversationsData, setConversations]);
 
@@ -51,7 +54,10 @@ export const useChat = () => {
     return typingUsers.get(conversationId) || [];
   };
 
-  //* Handle conversation selection
+  //* Handle conversation selection. Marking messages read from REST-fetched
+  //* history (as opposed to only the socket-populated store, which is empty on
+  //* a cold open) is the caller's job — see markVisibleMessagesRead below,
+  //* called once the conversation page's `useMessages` query resolves.
   const selectConversation = useCallback(
     (conversation: Conversation) => {
       if (activeConversation?.id) {
@@ -60,27 +66,24 @@ export const useChat = () => {
 
       setActiveConversation(conversation);
       joinConversation(conversation.id);
+    },
+    [activeConversation, setActiveConversation, joinConversation, leaveConversation]
+  );
 
-      //* Mark messages as read
-      if (user) {
-        const unreadMessages = getMessages(conversation.id)
-          .filter((msg) => !msg.readBy?.includes(user.id))
-          .map((msg) => msg.id);
-
-        if (unreadMessages.length > 0) {
-          markMessagesReadSocket(conversation.id, unreadMessages);
-        }
+  //* Marks whichever of the given messages the current user hasn't read yet.
+  //* Called with REST-fetched history on conversation open (a GET must not
+  //* mutate read state server-side, so the client does this explicitly).
+  const markVisibleMessagesRead = useCallback(
+    (conversationId: string, visibleMessages: ChatMessage[]) => {
+      if (!user) return;
+      const unreadIds = visibleMessages
+        .filter((msg) => msg.sender.id !== user.id && !msg.readBy?.includes(user.id))
+        .map((msg) => msg.id);
+      if (unreadIds.length > 0) {
+        markMessagesReadSocket(conversationId, unreadIds);
       }
     },
-    [
-      activeConversation,
-      setActiveConversation,
-      joinConversation,
-      leaveConversation,
-      markMessagesReadSocket,
-      getMessages,
-      user,
-    ]
+    [markMessagesReadSocket, user]
   );
 
   //* Send message with both socket and API
@@ -89,7 +92,8 @@ export const useChat = () => {
       content: string,
       type: ChatType = "text",
       replyTo: ChatMessage | null,
-      file?: File
+      file?: File,
+      onProgress?: (percent: number) => void
     ) => {
       if (!activeConversation) return;
 
@@ -102,9 +106,15 @@ export const useChat = () => {
             type,
             replyToId: replyTo?.id,
             file,
+            onProgress,
           });
         } catch (error) {
           console.error("Failed to send message:", error);
+          const serverMessage = isAxiosError(error)
+            ? (error.response?.data as { message?: string } | undefined)
+                ?.message
+            : undefined;
+          toast.error(serverMessage || "Failed to send message");
         }
       } else {
         //* Use socket for text messages
@@ -173,6 +183,7 @@ export const useChat = () => {
 
     //* Actions
     selectConversation,
+    markVisibleMessagesRead,
     sendMessage,
     startTyping,
     stopTyping: () => {

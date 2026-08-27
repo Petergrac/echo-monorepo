@@ -6,7 +6,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In, DataSource } from 'typeorm';
+import { Repository, DataSource } from 'typeorm';
 import {
   Message,
   MessageType,
@@ -21,8 +21,9 @@ import { CloudinaryService } from '../../../common/cloudinary/cloudinary.service
 import { plainToInstance } from 'class-transformer';
 import { MessageResponseDto } from '../dto/response-dtos/message-response.dto';
 import { ReactionResponseDto } from '../dto/response-dtos/reaction-response.dto';
-import { PageMeta, MessageMediaDto } from '@echo/shared';
+import { PageMeta, MessageMediaDto, NotificationType } from '@echo/shared';
 import { buildPageMeta } from '../../../common/pagination/build-page-meta';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 
 /** Maps Cloudinary's `format` (from the verified resource) to a MIME type for the closed,
  * allow-listed set of formats chat/post uploads accept. */
@@ -36,6 +37,9 @@ const FORMAT_TO_MIME_TYPE: Record<string, string> = {
   mov: 'video/quicktime',
   webm: 'video/webm',
   mp3: 'audio/mp3',
+  wav: 'audio/wav',
+  m4a: 'audio/m4a',
+  ogg: 'audio/ogg',
 };
 
 export interface PaginatedMessages {
@@ -59,8 +63,6 @@ export class MessagesService {
   constructor(
     @InjectRepository(Message)
     private readonly messageRepo: Repository<Message>,
-    @InjectRepository(MessageReadReceipt)
-    private readonly readReceiptRepo: Repository<MessageReadReceipt>,
     @InjectRepository(MessageReaction)
     private readonly reactionRepo: Repository<MessageReaction>,
     @InjectRepository(Conversation)
@@ -69,6 +71,7 @@ export class MessagesService {
     private readonly participantRepo: Repository<ConversationParticipant>,
     private readonly cloudinaryService: CloudinaryService,
     private readonly dataSource: DataSource,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   //TODO ==================== SEND MESSAGE ====================
@@ -133,7 +136,7 @@ export class MessagesService {
       if (sendDto.media?.publicId) {
         const verified = await this.cloudinaryService.getResource(
           sendDto.media.publicId,
-          `echo/chat/${senderId}`,
+          `echo/chats/${senderId}`,
         );
         mediaInfo = {
           url: verified.url,
@@ -219,6 +222,25 @@ export class MessagesService {
       const recipientUnreadCounts: Record<string, number> = {};
       for (const r of recipients) {
         recipientUnreadCounts[r.userId] = Number(r.unreadCount);
+      }
+
+      //* 8. Notify recipients via the bell too — one read-tracking concept, not two
+      //*    independently-drifting counters (see chat mark-as-read wiring).
+      for (const r of recipients) {
+        this.notificationsService
+          .createNotification({
+            type: NotificationType.MESSAGE,
+            recipientId: r.userId,
+            actorId: senderId,
+            conversationId,
+            messageId: savedMessage.id,
+            metadata: { content: sendDto.content.slice(0, 140) },
+          })
+          .catch((error) => {
+            this.logger.error(
+              `Failed to create message notification for ${r.userId}: ${error.message}`,
+            );
+          });
       }
 
       return {
@@ -316,8 +338,11 @@ export class MessagesService {
         .take(limit)
         .getManyAndCount();
 
-      //* 4. Mark messages as read for this user
-      await this.markConversationAsRead(conversationId, userId);
+      //* A GET must not silently mutate read state (that was the root cause of
+      //* unreadCount flipping back after opening a conversation — see mark-as-read
+      //* consolidation notes). Marking read is now an explicit client action via
+      //* `mark_read` (socket) / `POST conversations/:id/read`, both of which go
+      //* through the single receipt-based `markMessagesAsRead` below.
       return {
         messages: plainToInstance(MessageResponseDto, messages.reverse(), {
           excludeExtraneousValues: true,
@@ -343,33 +368,33 @@ export class MessagesService {
     await queryRunner.startTransaction();
 
     try {
-      if (messageIds.length === 0) return;
-
-      //* 1. Create read receipts for unread messages
-      const existingReceipts = await this.readReceiptRepo.find({
-        where: {
-          messageId: In(messageIds),
-          userId: userId,
-        },
-      });
-
-      const existingMessageIds = existingReceipts.map((r) => r.messageId);
-      const newMessageIds = messageIds.filter(
-        (id) => !existingMessageIds.includes(id),
-      );
-
-      if (newMessageIds.length > 0) {
-        const readReceipts = newMessageIds.map((messageId) =>
-          this.readReceiptRepo.create({
-            message: { id: messageId },
-            messageId: messageId,
-            user: { id: userId },
-            userId: userId,
-            readAt: new Date(),
-          }),
-        );
-
-        await queryRunner.manager.save(MessageReadReceipt, readReceipts);
+      //* 1. Create read receipts for unread messages — this is the only path in
+      //*    the codebase that creates them, so unreadCount below (recomputed from
+      //*    receipts, not just zeroed) stays trustworthy no matter which client
+      //*    action triggered the call.
+      //*
+      //*    Idempotent by construction (ON CONFLICT DO NOTHING on the
+      //*    (message, user) unique index) rather than check-then-insert: two
+      //*    concurrent mark-read calls for the same message (e.g. the
+      //*    auto-mark-on-live-arrival path racing the mark-on-fetch-history
+      //*    path) must not throw a unique-violation and roll back the whole
+      //*    transaction (DDIA idempotency).
+      if (messageIds.length > 0) {
+        await queryRunner.manager
+          .createQueryBuilder()
+          .insert()
+          .into(MessageReadReceipt)
+          .values(
+            messageIds.map((messageId) => ({
+              message: { id: messageId },
+              messageId,
+              user: { id: userId },
+              userId,
+              readAt: new Date(),
+            })),
+          )
+          .orIgnore()
+          .execute();
       }
 
       //* 2. Update participant unread count
@@ -405,7 +430,7 @@ export class MessagesService {
       await queryRunner.commitTransaction();
 
       this.logger.log(
-        `Marked ${newMessageIds.length} messages as read for user ${userId}`,
+        `Marked ${messageIds.length} messages as read for user ${userId}`,
       );
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -476,29 +501,6 @@ export class MessagesService {
     } finally {
       await queryRunner.release();
     }
-  }
-
-  //TODO ========================= MARK CONVERSATION AS READ ===============
-
-  async markConversationAsRead(
-    conversationId: string,
-    userId: string,
-  ): Promise<void> {
-    await this.participantRepo.update(
-      {
-        conversation: { id: conversationId },
-        user: { id: userId },
-        isActive: true,
-      },
-      {
-        unreadCount: 0,
-        lastReadAt: new Date(),
-      },
-    );
-
-    this.logger.log(
-      `Conversation ${conversationId} marked as read by user ${userId}`,
-    );
   }
 
   //TODO ==================== ADD REACTION ====================

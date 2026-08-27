@@ -22,6 +22,8 @@ import { UpdateConversationDto } from '../dto/update-dtos/update-conversation.dt
 import { AddParticipantsDto } from '../dto/update-dtos/add-participants.dto';
 import type { Request } from 'express';
 import { SendMessageDto } from '../dto/send-message.dto';
+import { ChatGateway } from '../gateway/chat.gateway';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 @ApiTags('Chat')
 @Controller('chat')
 @UseGuards(JwtAuthGuard)
@@ -29,6 +31,8 @@ export class ChatController {
   constructor(
     private readonly chatService: ChatService,
     private readonly messagesService: MessagesService,
+    private readonly chatGateway: ChatGateway,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   //TODO ==================== CONVERSATION ENDPOINTS ====================
@@ -68,10 +72,16 @@ export class ChatController {
     @Body() body: SendMessageDto,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const { message } = await this.messagesService.sendMessage(
+    const { message, recipientUnreadCounts } =
+      await this.messagesService.sendMessage(conversationId, userId, body);
+    //* Media sends go through this HTTP path (direct-to-Cloudinary upload first) —
+    //* broadcast the same way the socket path does, or other participants never
+    //* see it live (MEDIA-4 / see broadcastNewMessage's doc comment).
+    await this.chatGateway.broadcastNewMessage(
       conversationId,
       userId,
-      body,
+      message,
+      recipientUnreadCounts,
     );
     return message;
   }
@@ -183,6 +193,10 @@ export class ChatController {
       conversationId,
       userId,
       messageIds,
+    );
+    await this.notificationsService.markConversationNotificationsAsRead(
+      userId,
+      conversationId,
     );
     return { message: 'Messages marked as read' };
   }

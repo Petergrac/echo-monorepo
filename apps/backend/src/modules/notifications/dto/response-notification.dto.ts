@@ -50,6 +50,14 @@ export class NotificationResponseDto implements NotificationDto {
   @Expose()
   replyId?: string;
 
+  @ApiPropertyOptional({ description: 'Conversation ID (click to view)' })
+  @Expose()
+  conversationId?: string;
+
+  @ApiPropertyOptional({ description: 'Message ID' })
+  @Expose()
+  messageId?: string;
+
   @ApiProperty({ description: 'Has the user read this notification' })
   @Expose()
   read: boolean;

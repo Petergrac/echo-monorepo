@@ -13,6 +13,7 @@ export function mapConversation(api: ApiConversation): Conversation {
     avatar: api.avatar,
     messageCount: api.messageCount,
     unreadCount: api.unreadCount ?? 0,
+    lastMessage: api.lastMessage ? mapMessage(api.lastMessage) : undefined,
     lastMessageAt: api.lastMessageAt ?? api.createdAt,
     createdAt: api.createdAt,
     updatedAt: api.updatedAt,
@@ -56,5 +57,6 @@ export function mapMessage(api: ApiMessage): ChatMessage {
     readBy: api.readReceipts?.map((r) => r.userId) ?? [],
     replyTo: api.replyTo ? mapMessage(api.replyTo) : null,
     clientMessageId: api.clientMessageId,
+    media: api.media,
   };
 }

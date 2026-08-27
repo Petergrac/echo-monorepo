@@ -12,6 +12,7 @@ import { CloudinaryModule } from '../../common/cloudinary/cloudinary.module';
 import { MessagesService } from './services/message.service';
 import { ChatGateway } from './gateway/chat.gateway';
 import { JwtService } from '@nestjs/jwt';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { JwtService } from '@nestjs/jwt';
       User,
     ]),
     CloudinaryModule,
+    NotificationsModule,
   ],
   controllers: [ChatController],
   providers: [ChatService, MessagesService, ChatGateway, JwtService],

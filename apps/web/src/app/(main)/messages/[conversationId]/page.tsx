@@ -44,6 +44,7 @@ export default function ConversationPage() {
     getMessages,
     getTypingUsers,
     selectConversation,
+    markVisibleMessagesRead,
     sendMessage,
   } = useChat();
   const { getOnlineUsers, onlineUsers } = useChatStore();
@@ -83,6 +84,17 @@ export default function ConversationPage() {
     getOnlineUsers,
   ]);
 
+  //* A GET no longer marks messages read as a side effect (that caused unread
+  //* counts to flip back — see the backend's mark-as-read consolidation), so the
+  //* client marks whatever history it just fetched read explicitly.
+  useEffect(() => {
+    if (!messagesData) return;
+    markVisibleMessagesRead(
+      conversationId,
+      messagesData.pages.flatMap((page) => page.items),
+    );
+  }, [conversationId, messagesData, markVisibleMessagesRead]);
+
   if (isLoading || convLoading) {
     return (
       <div className="h-screen flex items-center justify-center">
@@ -111,7 +123,11 @@ export default function ConversationPage() {
 
   const typingUsers = getTypingUsers(conversationId);
 
-  const handleSend = (content: string, file?: File) => {
+  const handleSend = (
+    content: string,
+    file?: File,
+    onProgress?: (percent: number) => void,
+  ) => {
     if (editMessage) {
       editMessageMutation.mutate({
         content: content,
@@ -120,7 +136,7 @@ export default function ConversationPage() {
       setEditMessage(null);
       setReplyToMessage(null);
     } else {
-      sendMessage(content, "text", replyToMessage, file);
+      sendMessage(content, "text", replyToMessage, file, onProgress);
       setReplyToMessage(null);
     }
   };
@@ -169,7 +185,7 @@ export default function ConversationPage() {
   return (
     <div className="h-screen flex flex-col">
       {/* Header */}
-      <div className="border-b p-4 backdrop-blur-xs bg-background/50 fixed w-150 flex z-50 items-center justify-between">
+      <div className="border-b p-4 backdrop-blur-xs bg-background/50 top-0 sticky w-full flex z-20 items-center justify-between">
         <div className="flex items-center gap-4">
           <Button
             variant="ghost"

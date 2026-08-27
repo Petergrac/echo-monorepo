@@ -20,6 +20,7 @@ import type { MessageType } from "@echo/shared";
 import { mapMessage } from "@/lib/mapper";
 import { soundManager } from "@/lib/sound";
 import { useWebSocketStore } from "./websocket-store";
+import { useAuthStore } from "./useStore";
 
 export interface UserTyping {
   userId: string;
@@ -156,10 +157,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
 
     socket.on("new_message", (data) => {
-      const chatMessage = mapMessage(data.message);
+      //* An uncaught error anywhere below silently kills this handler with no
+      //* console output and no retry — the optimistic bubble it was meant to
+      //* reconcile is then stuck "Sending..." forever (ack already resolved
+      //* successfully, so performSend's own error path never runs either).
+      //* Reconcile first, defensively, before anything that could throw.
+      let chatMessage: ChatMessage;
+      try {
+        chatMessage = mapMessage(data.message);
+        get().addMessage(data.conversationId, chatMessage);
+      } catch (error) {
+        console.error(
+          "Failed to reconcile incoming message — clearing isSending as a fallback:",
+          error,
+          data,
+        );
+        if (data.message?.clientMessageId) {
+          get().updateMessage(
+            data.conversationId,
+            data.message.clientMessageId,
+            { isSending: false },
+          );
+        }
+        return;
+      }
       const conversationId = data.conversationId;
-      //* Add message to store
-      get().addMessage(conversationId, chatMessage);
 
       //* Update conversation last message
       const conversations = get().conversations;
@@ -187,6 +209,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
             );
           }),
         );
+      }
+
+      //* Already viewing this conversation — mark the live message read right
+      //* away instead of leaving it to accumulate until the user re-opens it.
+      const currentUser = useAuthStore.getState().user;
+      if (
+        get().activeConversation?.id === conversationId &&
+        currentUser &&
+        chatMessage.sender.id !== currentUser.id
+      ) {
+        markMessagesAsReadSocket(conversationId, [chatMessage.id]);
       }
 
       //* Show notification if not in active conversation

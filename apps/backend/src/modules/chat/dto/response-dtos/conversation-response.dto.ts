@@ -11,6 +11,7 @@ import { ConversationType } from '../../entities/conversation.entity';
 import { ConversationDto } from '@echo/shared';
 import { ParticipantDto } from './participants.dto';
 import { UserDto } from './user-response.dto';
+import { MessageResponseDto } from './message-response.dto';
 
 export class ConversationResponseDto implements ConversationDto {
   @Expose()
@@ -49,6 +50,11 @@ export class ConversationResponseDto implements ConversationDto {
   @IsOptional()
   @IsString()
   lastMessageId?: string;
+
+  @Expose()
+  @IsOptional()
+  @Type(() => MessageResponseDto)
+  lastMessage?: MessageResponseDto;
 
   @Expose()
   @IsOptional()
