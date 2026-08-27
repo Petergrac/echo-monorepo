@@ -34,7 +34,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   //* 1.Show loading state while checking auth
   if (isLoading) {
     return (
-      <div className="flex w-full justify-between">
+      <div className="flex w-full justify-center mx-auto">
         <div className="hidden md:block">
           <LeftBarSkeleton />
         </div>

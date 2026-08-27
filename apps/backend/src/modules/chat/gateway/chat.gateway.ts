@@ -342,6 +342,7 @@ export class ChatGateway
         this.server
           .to(`conversation:${message.conversationId}`)
           .emit('reaction_added', {
+            conversationId: message.conversationId,
             messageId: data.messageId,
             reaction: reaction,
           });
@@ -350,6 +351,7 @@ export class ChatGateway
         this.server
           .to(`conversation:${message.conversationId}`)
           .emit('reaction_removed', {
+            conversationId: message.conversationId,
             messageId: data.messageId,
             userId: socket.user.userId,
             emoji: data.emoji,

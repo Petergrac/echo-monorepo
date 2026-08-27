@@ -10,11 +10,7 @@ interface MessageInputProps {
   conversationId: string;
   /** Current edit target's content — null when not editing. */
   editMessage: string | null;
-  onSend: (
-    content: string,
-    file?: File,
-    onProgress?: (percent: number) => void,
-  ) => void;
+  onSend: (content: string, file?: File) => void;
   replyTo: ChatMessage | null;
   setEditMessage: Dispatch<SetStateAction<EditMessageState>>;
   onCancelReply?: () => void;
@@ -29,7 +25,6 @@ export function MessageInput({
   const { startTyping, stopTyping } = useChat();
   const [message, setMessage] = useState(editMessage || "");
   const [file, setFile] = useState<File | null>(null);
-  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout>(null);
@@ -62,18 +57,7 @@ export function MessageInput({
 
   const handleSend = () => {
     if (message.trim() || file) {
-      const sentFile = file || undefined;
-      if (sentFile) {
-        setUploadProgress(0);
-        onSend(message, sentFile, (percent) => {
-          setUploadProgress(percent);
-          if (percent >= 100) {
-            setTimeout(() => setUploadProgress(null), 400);
-          }
-        });
-      } else {
-        onSend(message, undefined);
-      }
+      onSend(message, file || undefined);
       setMessage("");
       setFile(null);
       stopTyping();
@@ -134,19 +118,6 @@ export function MessageInput({
           >
             <X className="h-4 w-4" />
           </Button>
-        </div>
-      )}
-      {uploadProgress !== null && (
-        <div className="space-y-1">
-          <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-            <div
-              className="h-full bg-primary transition-all duration-150"
-              style={{ width: `${uploadProgress}%` }}
-            />
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Uploading… {Math.round(uploadProgress)}%
-          </p>
         </div>
       )}
       {editMessage && (

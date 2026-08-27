@@ -2,13 +2,13 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { MoreVertical, Pencil, Reply, ThumbsUp, Trash2 } from "lucide-react";
+import { MoreVertical, Pencil, Reply, Trash2 } from "lucide-react";
 import { useChat } from "@/lib/hooks/useChat";
 import Image from "next/image";
 import { ChatMessage } from "@/types/chat";
 import EmojiPickerButton from "../post/create-post/EmojiPicker";
 import FullscreenOverlay from "@/components/ui/fullscreen-overlay";
-import { Dispatch, SetStateAction, useState } from "react";
+import { Dispatch, SetStateAction, useMemo, useState } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,6 +19,41 @@ import { useDeleteMessage } from "@/lib/hooks/api/chat";
 import Link from "next/link";
 import { AudioPlayer } from "./AudioPlayer";
 import type { EditMessageState } from "@echo/shared";
+import { useCurrentUser } from "@/stores/useStore";
+import { cancelSend } from "@/lib/chat/send-controllers";
+
+/** WhatsApp-style ring shown over a media thumbnail while it's still uploading. */
+function UploadProgressRing({ percent }: { percent: number }) {
+  const radius = 18;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference * (1 - Math.min(Math.max(percent, 0), 100) / 100);
+  return (
+    <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+      <svg width="44" height="44" className="-rotate-90">
+        <circle
+          cx="22"
+          cy="22"
+          r={radius}
+          fill="none"
+          stroke="rgba(255,255,255,0.3)"
+          strokeWidth="4"
+        />
+        <circle
+          cx="22"
+          cy="22"
+          r={radius}
+          fill="none"
+          stroke="white"
+          strokeWidth="4"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          strokeLinecap="round"
+          className="transition-[stroke-dashoffset] duration-150"
+        />
+      </svg>
+    </div>
+  );
+}
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -39,6 +74,21 @@ export function MessageBubble({
   const { addReaction, retryMessage } = useChat();
   const deleteMessage = useDeleteMessage(message.conversationId);
   const [previewImage, setPreviewImage] = useState(false);
+  const currentUser = useCurrentUser();
+
+  //* Telegram-style grouping: one pill per distinct emoji with a count, instead
+  //* of a separate icon per reaction — a second person reacting with 👍 bumps
+  //* the existing pill's count instead of appending another 👍.
+  const reactionGroups = useMemo(() => {
+    const groups = new Map<string, { emoji: string; count: number; mine: boolean }>();
+    for (const r of message.reactions ?? []) {
+      const group = groups.get(r.emoji) ?? { emoji: r.emoji, count: 0, mine: false };
+      group.count += 1;
+      if (r.userId === currentUser?.id) group.mine = true;
+      groups.set(r.emoji, group);
+    }
+    return Array.from(groups.values());
+  }, [message.reactions, currentUser?.id]);
 
   const handleReaction = (emoji: string) => {
     addReaction(message.id, emoji);
@@ -102,7 +152,10 @@ export function MessageBubble({
             <p className="whitespace-pre-wrap">{message.content}</p>
           </div>
           {message.media && (
-            <div className="mt-2 overflow-hidden rounded-lg">
+            <div className="relative mt-2 overflow-hidden rounded-lg">
+              {message.isSending && (
+                <UploadProgressRing percent={message.uploadProgress ?? 0} />
+              )}
               {/* IMAGES */}
               {message.media.mimeType.startsWith("image/") && (
                 <Image
@@ -112,6 +165,9 @@ export function MessageBubble({
                   className="max-w-full max-h-80 object-cover cursor-pointer hover:opacity-90 transition"
                   width={400}
                   height={300}
+                  //* The optimistic upload preview is a client-only blob: URL —
+                  //* Next's image optimizer can't fetch that server-side.
+                  unoptimized={message.media.url.startsWith("blob:")}
                 />
               )}
               {previewImage && message.media.mimeType.startsWith("image/") && (
@@ -125,6 +181,7 @@ export function MessageBubble({
                     className="max-w-full max-h-full"
                     width={800}
                     height={600}
+                    unoptimized={message.media.url.startsWith("blob:")}
                   />
                 </FullscreenOverlay>
               )}
@@ -179,7 +236,23 @@ export function MessageBubble({
           <div className="flex items-center justify-between mt-1 gap-4">
             <span className="text-xs opacity-70">
               {format(new Date(message.createdAt), "HH:mm")}
-              {message.isSending && " • Sending..."}
+              {message.isSending && (
+                <>
+                  {" • Sending..."}
+                  {message.media && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="underline hover:no-underline"
+                        onClick={() => cancelSend(message.clientMessageId!)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
               {message.isError && (
                 <>
                   {" • "}
@@ -193,33 +266,41 @@ export function MessageBubble({
                 </>
               )}
             </span>
-            <div className="flex items-center gap-1">
-              {message.reactions?.map((reaction, index) => (
-                <span
-                  key={index}
-                  className="text-xs bg-background/50 px-1 rounded"
-                >
-                  {reaction.emoji}
-                </span>
-              ))}
-            </div>
           </div>
         </div>
 
+        {reactionGroups.length > 0 && (
+          <div
+            className={cn(
+              "flex flex-wrap gap-1 mt-1",
+              isOwn ? "justify-end" : "justify-start"
+            )}
+          >
+            {reactionGroups.map((group) => (
+              <button
+                key={group.emoji}
+                type="button"
+                onClick={() => handleReaction(group.emoji)}
+                className={cn(
+                  "flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors",
+                  group.mine
+                    ? "bg-sky-500/15 border-sky-500 text-sky-500"
+                    : "bg-muted/50 border-transparent hover:bg-muted"
+                )}
+              >
+                <span>{group.emoji}</span>
+                {group.count > 1 && <span>{group.count}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div
           className={cn(
-            "flex gap-1 mt-1",
+            "flex items-center gap-1 mt-1",
             isOwn ? "flex-row-reverse" : "flex-row"
           )}
         >
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            onClick={() => handleReaction("👍")}
-          >
-            <ThumbsUp className="h-3 w-3" />
-          </Button>
           <Button
             variant="ghost"
             size="icon"
@@ -229,7 +310,7 @@ export function MessageBubble({
           >
             <Reply className="h-3 w-3" />
           </Button>
-          <div className="h-7 w-7">
+          <div className="flex h-6 w-6 items-center justify-center [&_button]:p-1">
             <EmojiPickerButton
               onEmojiSelect={(emoji) => addReaction(message.id, emoji)}
             />
@@ -237,7 +318,17 @@ export function MessageBubble({
           {isOwn && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-6 w-6">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6"
+                  disabled={message.isSending}
+                  title={
+                    message.isSending
+                      ? "Available once the message is sent"
+                      : undefined
+                  }
+                >
                   <MoreVertical className="h-3 w-3" />
                 </Button>
               </DropdownMenuTrigger>

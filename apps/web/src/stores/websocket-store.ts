@@ -48,8 +48,10 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
   },
 
   initializeSocket: () => {
+    //* Guard on existence, not `.connected` — see the identical fix (and its
+    //* rationale) in chat-store.ts's initializeChatSocket.
     const currentSocket = get().socket;
-    if (currentSocket?.connected) {
+    if (currentSocket) {
       return;
     }
     const socket = initializeSocket();

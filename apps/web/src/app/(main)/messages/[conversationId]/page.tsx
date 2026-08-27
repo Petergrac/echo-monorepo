@@ -41,7 +41,6 @@ export default function ConversationPage() {
   const user = useCurrentUser();
   const {
     activeConversation,
-    getMessages,
     getTypingUsers,
     selectConversation,
     markVisibleMessagesRead,
@@ -109,13 +108,10 @@ export default function ConversationPage() {
       </div>
     );
   }
-  //* Combine API messages with WebSocket messages
-  const apiMessages = messagesData?.pages.flatMap((page) => page.items) || [];
-  const socketMessages = getMessages(conversationId);
-  const allMessages = [...apiMessages, ...socketMessages]
-    .filter(
-      (msg, index, self) => index === self.findIndex((m) => m.id === msg.id)
-    )
+  //* Messages live only in the TanStack Query cache now (REST history and live
+  //* socket updates both land in the same `["messages", conversationId]` entry —
+  //* see lib/chat/messages-cache.ts), so this is the only list to render.
+  const allMessages = (messagesData?.pages.flatMap((page) => page.items) || [])
     .sort(
       (a, b) =>
         new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
@@ -123,11 +119,7 @@ export default function ConversationPage() {
 
   const typingUsers = getTypingUsers(conversationId);
 
-  const handleSend = (
-    content: string,
-    file?: File,
-    onProgress?: (percent: number) => void,
-  ) => {
+  const handleSend = (content: string, file?: File) => {
     if (editMessage) {
       editMessageMutation.mutate({
         content: content,
@@ -136,7 +128,7 @@ export default function ConversationPage() {
       setEditMessage(null);
       setReplyToMessage(null);
     } else {
-      sendMessage(content, "text", replyToMessage, file, onProgress);
+      sendMessage(content, "text", replyToMessage, file);
       setReplyToMessage(null);
     }
   };

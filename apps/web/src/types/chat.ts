@@ -41,6 +41,8 @@ export interface ChatMessage {
   isError?: boolean;
   /** Idempotency key generated on send — used to reconcile the optimistic message with the server echo. */
   clientMessageId?: string;
+  /** Client-only: live upload percent (0-100) while a media message is still `isSending`. */
+  uploadProgress?: number;
 }
 
 export interface MessageReaction {

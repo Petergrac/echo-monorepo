@@ -22,7 +22,13 @@ const SEND_MESSAGE_ACK_TIMEOUT_MS = 10_000;
 //* 1. Initialize chat socket — authenticates with a fresh single-use ticket on
 //*   every connect/reconnect attempt, never a client-held JWT.
 export const initializeChatSocket = (): Socket => {
-  if (chatSocket?.connected) {
+  //* Reuse the existing instance even while it's mid-handshake or backed off in
+  //* its own reconnect loop — checking `.connected` here let two callers racing
+  //* within that window (e.g. AuthProvider's mount effect and LeftBarPing's 10s
+  //* poll) each spin up a brand-new `io()` client. Every extra client keeps
+  //* reconnecting and re-fetching a ws-ticket independently, which is what was
+  //* flooding `/auth/ws-ticket` into rate-limiting (see MSG-ARCH-2).
+  if (chatSocket) {
     return chatSocket;
   }
 

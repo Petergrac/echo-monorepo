@@ -6,13 +6,14 @@ import { useCurrentUser } from "@/stores/useStore";
 import { mapConversation } from "@/lib/mapper";
 import { toast } from "sonner";
 import { isAxiosError } from "axios";
+import { upsertMessage, patchMessage, removeMessage } from "@/lib/chat/messages-cache";
+import { registerSendController, clearSendController } from "@/lib/chat/send-controllers";
 
 export const useChat = () => {
   const {
     isConnected,
     conversations,
     activeConversation,
-    messages,
     typingUsers,
     setConversations,
     setActiveConversation,
@@ -40,14 +41,6 @@ export const useChat = () => {
       setConversations(conversationsData.conversations.map(mapConversation));
     }
   }, [conversationsData, setConversations]);
-
-  //* Get current conversation messages
-  const getMessages = useCallback(
-    (conversationId: string) => {
-      return messages.get(conversationId) || [];
-    },
-    [messages]
-  );
 
   //* Get typing users for current conversation
   const getTypingUsers = (conversationId: string) => {
@@ -92,29 +85,81 @@ export const useChat = () => {
       content: string,
       type: ChatType = "text",
       replyTo: ChatMessage | null,
-      file?: File,
-      onProgress?: (percent: number) => void
+      file?: File
     ) => {
       if (!activeConversation) return;
 
       if (file) {
-        //* Use API for file upload
+        if (!user) return;
+        const conversationId = activeConversation.id;
+        //* Idempotency key — also lets the server echo (`new_message`) reconcile
+        //* this optimistic bubble instead of leaving a duplicate.
+        const clientMessageId = crypto.randomUUID();
+        //* Local object URL so the bubble (with a WhatsApp-style upload-progress
+        //* ring on the thumbnail) shows immediately, instead of nothing being
+        //* visible between "100% uploaded" and the message actually persisting.
+        const objectUrl = URL.createObjectURL(file);
+
+        upsertMessage(conversationId, {
+          id: clientMessageId,
+          clientMessageId,
+          content,
+          type,
+          status: "sent",
+          sender: { id: user.id, username: user.username, avatar: user.avatar },
+          conversationId,
+          replyTo,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          reactions: [],
+          readBy: [],
+          isSending: true,
+          uploadProgress: 0,
+          media: {
+            url: objectUrl,
+            publicId: "",
+            mimeType: file.type,
+            bytes: file.size,
+          },
+        });
+
+        //* Lets the Cancel affordance on the still-sending bubble (MessageBubble)
+        //* actually abort the upload/POST in flight, not just hide the bubble —
+        //* registry handoff since the button lives in a different component tree.
+        const controller = new AbortController();
+        registerSendController(clientMessageId, controller);
+
         try {
           await sendMessageApi({
-            conversationId: activeConversation.id,
+            conversationId,
             content,
             type,
             replyToId: replyTo?.id,
             file,
-            onProgress,
+            clientMessageId,
+            signal: controller.signal,
+            onProgress: (percent) =>
+              patchMessage(conversationId, clientMessageId, {
+                uploadProgress: percent,
+              }),
           });
         } catch (error) {
-          console.error("Failed to send message:", error);
-          const serverMessage = isAxiosError(error)
-            ? (error.response?.data as { message?: string } | undefined)
-                ?.message
-            : undefined;
-          toast.error(serverMessage || "Failed to send message");
+          if (controller.signal.aborted) {
+            removeMessage(conversationId, clientMessageId);
+          } else {
+            console.error("Failed to send message:", error);
+            const serverMessage = isAxiosError(error)
+              ? (error.response?.data as { message?: string } | undefined)
+                  ?.message
+              : undefined;
+            toast.error(serverMessage || "Failed to send message");
+            patchMessage(conversationId, clientMessageId, {
+              isSending: false,
+              isError: true,
+            });
+          }
+        } finally {
+          clearSendController(clientMessageId);
         }
       } else {
         //* Use socket for text messages
@@ -177,7 +222,6 @@ export const useChat = () => {
     isConnected,
     conversations,
     activeConversation,
-    getMessages,
     getTypingUsers,
     loadingConversations,
 

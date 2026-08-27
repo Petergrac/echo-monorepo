@@ -21,6 +21,14 @@ import { mapMessage } from "@/lib/mapper";
 import { soundManager } from "@/lib/sound";
 import { useWebSocketStore } from "./websocket-store";
 import { useAuthStore } from "./useStore";
+import {
+  upsertMessage,
+  patchMessage,
+  getMessage,
+  applyReactionAdded,
+  applyReactionRemoved,
+  applyMessagesRead,
+} from "@/lib/chat/messages-cache";
 
 export interface UserTyping {
   userId: string;
@@ -35,7 +43,8 @@ interface ChatState {
   isConnected: boolean;
   conversations: Conversation[];
   activeConversation: Conversation | null;
-  messages: Map<string, ChatMessage[]>; // conversationId -> messages
+  //* Message data itself lives only in the TanStack Query cache (see
+  //* lib/chat/messages-cache.ts) — this store no longer keeps a parallel copy.
   typingUsers: Map<string, UserTyping[]>; // conversationId -> typing users
   onlineUsers: Set<string>;
 
@@ -49,16 +58,6 @@ interface ChatState {
   setActiveConversation: (conversation: Conversation | null) => void;
   joinConversation: (conversationId: string) => void;
   leaveConversation: (conversationId: string) => void;
-
-  //* Message actions
-  addMessage: (conversationId: string, message: ChatMessage) => void;
-  updateMessage: (
-    conversationId: string,
-    messageId: string,
-    updates: Partial<ChatMessage>,
-  ) => void;
-  removeMessage: (conversationId: string, messageId: string) => void;
-  clearMessages: (conversationId: string) => void;
 
   //* Typing actions
   setTyping: (
@@ -96,7 +95,6 @@ interface ChatState {
 
 /** Emits send_message and awaits its ack, marking the optimistic message failed on error/timeout. */
 async function performSend(
-  get: () => ChatState,
   conversationId: string,
   clientMessageId: string,
   content: string,
@@ -111,7 +109,7 @@ async function performSend(
       clientMessageId,
     });
     if ("error" in ack) {
-      get().updateMessage(conversationId, clientMessageId, {
+      patchMessage(conversationId, clientMessageId, {
         isError: true,
         isSending: false,
       });
@@ -119,7 +117,7 @@ async function performSend(
     //* On success the sender's own socket also receives the `new_message` echo
     //* (it's a room member), which reconciles the optimistic entry by clientMessageId.
   } catch {
-    get().updateMessage(conversationId, clientMessageId, {
+    patchMessage(conversationId, clientMessageId, {
       isError: true,
       isSending: false,
     });
@@ -132,14 +130,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
   isConnected: false,
   conversations: [],
   activeConversation: null,
-  messages: new Map(),
   typingUsers: new Map(),
   onlineUsers: new Set(),
 
   //* Actions
   initializeChatSocket: () => {
+    //* Guard on existence, not `.connected` — this action also registers every
+    //* `.on()` listener below. Gating on `.connected` let two racing callers
+    //* both pass while the (single, correctly-reused) socket was still mid-
+    //* handshake, each attaching its own full set of listeners — every event
+    //* then fired twice, three times, etc., compounding with however many
+    //* extra socket instances the module-level singleton bug (see
+    //* chat-socket.ts) had also created at the same moment.
     const currentSocket = get().socket;
-    if (currentSocket?.connected) {
+    if (currentSocket) {
       return;
     }
 
@@ -149,6 +153,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
     socket.on("connect", () => {
       console.log("Chat WebSocket Connected");
       set({ isConnected: true });
+      //* Socket.IO room membership doesn't survive a reconnect — a fresh
+      //* underlying connection starts in no rooms. Without this, a reconnect
+      //* while a conversation is open silently stops `new_message` from
+      //* arriving for it (the server no longer sees this socket as "in the
+      //* room" and falls back to `message_notification`, which updates the
+      //* unread badge/toast but never touches the messages themselves).
+      const activeConversationId = get().activeConversation?.id;
+      if (activeConversationId) {
+        joinConversationRoom(activeConversationId);
+      }
     });
 
     socket.on("disconnect", () => {
@@ -165,7 +179,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       let chatMessage: ChatMessage;
       try {
         chatMessage = mapMessage(data.message);
-        get().addMessage(data.conversationId, chatMessage);
+        upsertMessage(data.conversationId, chatMessage);
       } catch (error) {
         console.error(
           "Failed to reconcile incoming message — clearing isSending as a fallback:",
@@ -173,11 +187,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
           data,
         );
         if (data.message?.clientMessageId) {
-          get().updateMessage(
-            data.conversationId,
-            data.message.clientMessageId,
-            { isSending: false },
-          );
+          patchMessage(data.conversationId, data.message.clientMessageId, {
+            isSending: false,
+          });
         }
         return;
       }
@@ -272,86 +284,22 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
 
     socket.on("reaction_added", (data) => {
-      const conversationId = get().activeConversation?.id;
-      if (conversationId && data.reaction) {
-        set(
-          produce((state: ChatState) => {
-            const messages = state.messages.get(conversationId) || [];
-            const messageIndex = messages.findIndex(
-              (m) => m.id === data.messageId,
-            );
-
-            if (messageIndex > -1) {
-              if (!messages[messageIndex].reactions) {
-                messages[messageIndex].reactions = [];
-              }
-
-              //* Remove existing reaction from same user
-              messages[messageIndex].reactions = messages[
-                messageIndex
-              ].reactions!.filter(
-                (r) =>
-                  !(
-                    r.userId === data.reaction!.userId &&
-                    r.emoji === data.reaction!.emoji
-                  ),
-              );
-
-              //* Add new reaction
-              messages[messageIndex].reactions!.push({
-                id: data.reaction.id,
-                emoji: data.reaction.emoji,
-                userId: data.reaction.userId,
-                reactedAt: data.reaction.reactedAt,
-              });
-            }
-          }),
-        );
+      if (data.reaction) {
+        applyReactionAdded(data.conversationId, data.messageId, data.reaction);
       }
     });
 
     socket.on("reaction_removed", (data) => {
-      const conversationId = get().activeConversation?.id;
-      if (conversationId) {
-        set(
-          produce((state: ChatState) => {
-            const messages = state.messages.get(conversationId) || [];
-            const messageIndex = messages.findIndex(
-              (m) => m.id === data.messageId,
-            );
-
-            if (messageIndex > -1 && messages[messageIndex].reactions) {
-              messages[messageIndex].reactions = messages[
-                messageIndex
-              ].reactions!.filter(
-                (r) => !(r.userId === data.userId && r.emoji === data.emoji),
-              );
-            }
-          }),
-        );
-      }
+      applyReactionRemoved(
+        data.conversationId,
+        data.messageId,
+        data.userId,
+        data.emoji,
+      );
     });
 
     socket.on("messages_read", (data) => {
-      //* Update read receipts
-      const conversationId = get().activeConversation?.id;
-      if (conversationId && data.conversationId === conversationId) {
-        set(
-          produce((state: ChatState) => {
-            const messages = state.messages.get(conversationId) || [];
-            messages.forEach((msg) => {
-              if (data.messageIds.includes(msg.id)) {
-                if (!msg.readBy) {
-                  msg.readBy = [];
-                }
-                if (!msg.readBy.includes(data.userId)) {
-                  msg.readBy.push(data.userId);
-                }
-              }
-            });
-          }),
-        );
-      }
+      applyMessagesRead(data.conversationId, data.userId, data.messageIds);
     });
 
     socket.on("conversation_updated", (conversation) => {
@@ -433,78 +381,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
     leaveConversationRoom(conversationId);
   },
 
-  //* Message actions
-  addMessage: (conversationId, message) => {
-    set(
-      produce((state: ChatState) => {
-        if (!state.messages.has(conversationId)) {
-          state.messages.set(conversationId, []);
-        }
-        const messages = state.messages.get(conversationId)!;
-
-        //* Reconcile by clientMessageId — the server echoes it back, so this
-        //* works even for two rapid identical messages from the same sender.
-        const optimisticIndex = message.clientMessageId
-          ? messages.findIndex(
-              (m) => m.clientMessageId === message.clientMessageId,
-            )
-          : -1;
-
-        if (optimisticIndex > -1) {
-          //* REPLACE the optimistic message with the real one from the server
-          messages[optimisticIndex] = message;
-        } else {
-          //* Otherwise, just add it if it's not a duplicate
-          if (!messages.some((m) => m.id === message.id)) {
-            messages.push(message);
-          }
-        }
-
-        //* Keep messages sorted
-        messages.sort(
-          (a, b) =>
-            new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-        );
-      }),
-    );
-  },
-
-  updateMessage: (conversationId, messageId, updates) => {
-    set(
-      produce((state: ChatState) => {
-        const messages = state.messages.get(conversationId);
-        if (messages) {
-          const index = messages.findIndex((m) => m.id === messageId);
-          if (index > -1) {
-            messages[index] = { ...messages[index], ...updates };
-          }
-        }
-      }),
-    );
-  },
-
-  removeMessage: (conversationId, messageId) => {
-    set(
-      produce((state: ChatState) => {
-        const messages = state.messages.get(conversationId);
-        if (messages) {
-          const index = messages.findIndex((m) => m.id === messageId);
-          if (index > -1) {
-            messages.splice(index, 1);
-          }
-        }
-      }),
-    );
-  },
-
-  clearMessages: (conversationId) => {
-    set(
-      produce((state: ChatState) => {
-        state.messages.delete(conversationId);
-      }),
-    );
-  },
-
   //* Typing actions
   setTyping: (conversationId, userId, username, typing) => {
     set(
@@ -583,7 +459,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const clientMessageId = crypto.randomUUID();
 
     //* Optimistic update
-    get().addMessage(conversationId, {
+    upsertMessage(conversationId, {
       id: clientMessageId,
       clientMessageId,
       content,
@@ -604,7 +480,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
 
     void performSend(
-      get,
       conversationId,
       clientMessageId,
       content,
@@ -614,18 +489,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   retryMessage: (conversationId, messageId) => {
-    const message = get()
-      .messages.get(conversationId)
-      ?.find((m) => m.id === messageId);
+    const message = getMessage(conversationId, messageId);
     if (!message?.clientMessageId) return;
 
-    get().updateMessage(conversationId, messageId, {
+    patchMessage(conversationId, messageId, {
       isError: false,
       isSending: true,
     });
 
     void performSend(
-      get,
       conversationId,
       message.clientMessageId,
       message.content,

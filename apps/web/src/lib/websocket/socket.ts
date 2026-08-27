@@ -20,7 +20,10 @@ export type WebSocketEventMap = NotificationClientToServerEvents &
 //* 1.Initialize socket — authenticates with a fresh single-use ticket on every
 //*   connect/reconnect attempt, never a client-held JWT.
 export const initializeSocket = (): Socket => {
-  if (socket?.connected) {
+  //* Reuse the existing instance even while it's mid-handshake or backed off in
+  //* its own reconnect loop — see the identical fix (and its rationale) in
+  //* chat-socket.ts's initializeChatSocket.
+  if (socket) {
     return socket;
   }
 

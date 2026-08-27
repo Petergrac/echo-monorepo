@@ -134,8 +134,13 @@ export interface ChatServerToClientEvents {
   };
   online_users: { onlineUsers: string[] };
   user_online_status: { userId: string; isOnline: boolean };
-  reaction_added: { messageId: string; reaction: ReactionDto };
-  reaction_removed: { messageId: string; userId: string; emoji: string };
+  reaction_added: { conversationId: string; messageId: string; reaction: ReactionDto };
+  reaction_removed: {
+    conversationId: string;
+    messageId: string;
+    userId: string;
+    emoji: string;
+  };
   messages_read: { conversationId: string; userId: string; messageIds: string[] };
   error: { message: string };
 }

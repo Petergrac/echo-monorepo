@@ -21,7 +21,7 @@ const LeftBarSkeleton = () => {
   ];
 
   return (
-    <div className="min-w-20 max-w-[602px] h-screen flex flex-col justify-between sticky top-0 left-0 border-r border-border bg-background">
+    <div className="min-w-20 max-w-150.5 h-screen flex flex-col justify-between sticky top-0 left-0 border-r border-border bg-background">
       <div className="flex flex-col pt-10 justify-between items-center md:items-start px-2 md:px-6">
         {/* Navigation Skeletons */}
         {navItems.map((_, index) => (

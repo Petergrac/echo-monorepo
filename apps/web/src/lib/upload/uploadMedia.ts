@@ -2,13 +2,19 @@ import api from "@/lib/api/axios";
 import type { SignUploadRequest, SignUploadResponse, UploadKind } from "@echo/shared";
 
 /** Asks the backend (via the cookie-authenticated BFF proxy) to sign a direct upload. */
-async function signUpload(kind: UploadKind, file: File): Promise<SignUploadResponse> {
+async function signUpload(
+  kind: UploadKind,
+  file: File,
+  signal?: AbortSignal,
+): Promise<SignUploadResponse> {
   const body: SignUploadRequest = {
     kind,
     contentType: file.type,
     bytes: file.size,
   };
-  const { data } = await api.post<SignUploadResponse>("uploads/sign", body);
+  const { data } = await api.post<SignUploadResponse>("uploads/sign", body, {
+    signal,
+  });
   return data;
 }
 
@@ -21,6 +27,7 @@ function uploadToCloudinary(
   file: File,
   signed: SignUploadResponse,
   onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
 ): Promise<{ publicId: string }> {
   const form = new FormData();
   form.append("file", file);
@@ -47,6 +54,8 @@ function uploadToCloudinary(
       }
     };
     xhr.onerror = () => reject(new Error("Cloudinary upload network error"));
+    xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
+    signal?.addEventListener("abort", () => xhr.abort());
     xhr.send(form);
   });
 }
@@ -55,7 +64,8 @@ export async function uploadMediaFile(
   kind: UploadKind,
   file: File,
   onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
 ): Promise<{ publicId: string }> {
-  const signed = await signUpload(kind, file);
-  return uploadToCloudinary(file, signed, onProgress);
+  const signed = await signUpload(kind, file, signal);
+  return uploadToCloudinary(file, signed, onProgress, signal);
 }
