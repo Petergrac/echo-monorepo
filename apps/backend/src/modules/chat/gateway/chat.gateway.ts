@@ -273,6 +273,19 @@ export class ChatGateway
     }
   }
 
+  /**
+   * Tells every participant (including the deleter's own other sessions — this
+   * uses `this.server`, not `socket.to`, deliberately) that a message was
+   * deleted "for everyone", so their client can turn it into a "This message
+   * was deleted" placeholder instead of only finding out on next refetch.
+   */
+  broadcastMessageDeleted(conversationId: string, messageId: string): void {
+    this.server.to(`conversation:${conversationId}`).emit('message_deleted', {
+      conversationId,
+      messageId,
+    });
+  }
+
   //TODO ==================== TYPING INDICATOR ====================
   @SubscribeMessage('typing_start')
   handleTypingStart(

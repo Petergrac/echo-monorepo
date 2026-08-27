@@ -2,7 +2,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { MoreVertical, Pencil, Reply, Trash2 } from "lucide-react";
+import { Ban, MoreVertical, Pencil, Reply, Trash2 } from "lucide-react";
 import { useChat } from "@/lib/hooks/useChat";
 import Image from "next/image";
 import { ChatMessage } from "@/types/chat";
@@ -102,6 +102,9 @@ export function MessageBubble({
       setReplyToMessage(message as unknown as ChatMessage);
     }
   };
+
+  const isDeleted = !!message.deletedForEveryoneAt;
+
   return (
     <div
       className={cn("flex gap-3 mb-4", isOwn ? "flex-row-reverse" : "flex-row")}
@@ -128,6 +131,20 @@ export function MessageBubble({
             {message.sender.username}
           </Link>
         )}
+        {isDeleted ? (
+          //* A tombstone stays in the timeline (WhatsApp-style) instead of
+          //* leaving a gap — no content/media/reactions/actions to show, since
+          //* the server already stripped them.
+          <div
+            className={cn(
+              "flex items-center gap-1.5 rounded-2xl px-4 py-2 italic text-muted-foreground",
+              isOwn ? "bg-primary/10 rounded-tr-none" : "bg-muted/50 rounded-tl-none"
+            )}
+          >
+            <Ban className="h-3.5 w-3.5 shrink-0" />
+            <span className="text-sm">This message was deleted</span>
+          </div>
+        ) : (
         <div
           className={cn(
             "rounded-2xl px-4 py-2",
@@ -268,8 +285,9 @@ export function MessageBubble({
             </span>
           </div>
         </div>
+        )}
 
-        {reactionGroups.length > 0 && (
+        {!isDeleted && reactionGroups.length > 0 && (
           <div
             className={cn(
               "flex flex-wrap gap-1 mt-1",
@@ -295,6 +313,7 @@ export function MessageBubble({
           </div>
         )}
 
+        {!isDeleted && (
         <div
           className={cn(
             "flex items-center gap-1 mt-1",
@@ -361,6 +380,7 @@ export function MessageBubble({
             </DropdownMenu>
           )}
         </div>
+        )}
       </div>
     </div>
   );

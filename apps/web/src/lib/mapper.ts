@@ -58,5 +58,6 @@ export function mapMessage(api: ApiMessage): ChatMessage {
     replyTo: api.replyTo ? mapMessage(api.replyTo) : null,
     clientMessageId: api.clientMessageId,
     media: api.media,
+    deletedForEveryoneAt: api.deletedForEveryoneAt,
   };
 }

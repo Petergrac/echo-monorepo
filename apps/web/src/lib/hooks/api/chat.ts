@@ -5,6 +5,7 @@ import { uploadMediaFile } from "@/lib/upload/uploadMedia";
 import { ChatMessage, Conversation } from "@/types/chat";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { removeMessage } from "@/lib/chat/messages-cache";
 interface UpdateConversationType {
   name?: string;
   avatar?: string;
@@ -199,7 +200,6 @@ export const useDeleteMessage = (conversationId: string) => {
   return useMutation({
     mutationFn: async ({
       messageId,
-
       forEveryone = false,
     }: {
       messageId: string;
@@ -211,14 +211,23 @@ export const useDeleteMessage = (conversationId: string) => {
       });
       return response.data;
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
       toast.success(data.message);
-      queryClient.invalidateQueries({
-        queryKey: ["messages", conversationId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["conversations", conversationId],
-      });
+      if (variables.forEveryone) {
+        //* No local cache patch here — the backend broadcasts `message_deleted`
+        //* to the whole room (including the deleter's own sockets), and
+        //* chat-store's handler turns it into a tombstone. Refetching the whole
+        //* message page too would just be a redundant round-trip.
+      } else {
+        //* "Delete for me" only affects this user's own view — nothing to
+        //* broadcast, so apply it to the local cache directly instead of
+        //* invalidating (and refetching) the whole message list for one row.
+        removeMessage(conversationId, variables.messageId);
+      }
+      //* The conversation list's `lastMessage` preview is a separate denormalized
+      //* read that isn't touched by the per-message cache update above.
+      queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      queryClient.invalidateQueries({ queryKey: ["conversation", conversationId] });
     },
   });
 };

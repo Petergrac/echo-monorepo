@@ -43,6 +43,9 @@ export interface ChatMessage {
   clientMessageId?: string;
   /** Client-only: live upload percent (0-100) while a media message is still `isSending`. */
   uploadProgress?: number;
+  /** Set once the sender deletes this message "for everyone" — render a
+   * "This message was deleted" placeholder instead of the real content/media. */
+  deletedForEveryoneAt?: string;
 }
 
 export interface MessageReaction {

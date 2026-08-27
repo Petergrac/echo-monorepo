@@ -159,7 +159,17 @@ export class ChatController {
     @Query('forEveryone') forEveryone: boolean = false,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    await this.messagesService.deleteMessage(messageId, userId, forEveryone);
+    const { conversationId } = await this.messagesService.deleteMessage(
+      messageId,
+      userId,
+      forEveryone,
+    );
+    //* "Delete for me" only affects the deleter's own view (no one else's data
+    //* changed) — nothing to broadcast. "For everyone" needs every participant,
+    //* including the deleter's other sessions, to live-update.
+    if (forEveryone) {
+      this.chatGateway.broadcastMessageDeleted(conversationId, messageId);
+    }
     return { message: 'Message deleted successfully' };
   }
 

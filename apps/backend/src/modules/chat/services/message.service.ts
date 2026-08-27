@@ -238,7 +238,7 @@ export class MessagesService {
           })
           .catch((error) => {
             this.logger.error(
-              `Failed to create message notification for ${r.userId}: ${error.message}`,
+              `Failed to create message notification for ${r.userId}: ${error instanceof Error ? error.message : String(error)}`,
             );
           });
       }
@@ -254,7 +254,9 @@ export class MessagesService {
       //* A concurrent retry with the same clientMessageId can race past the
       //* pre-check above and hit the unique index — treat that as success, not
       //* an error (DDIA idempotency).
-      if (error.code === UNIQUE_VIOLATION && sendDto.clientMessageId) {
+      const errorCode =
+        error instanceof Error && 'code' in error ? error.code : undefined;
+      if (errorCode === UNIQUE_VIOLATION && sendDto.clientMessageId) {
         const existing = await this.messageRepo.findOne({
           where: { senderId, clientMessageId: sendDto.clientMessageId },
         });
@@ -262,7 +264,9 @@ export class MessagesService {
           return this.buildSendMessageResult(conversationId, existing.id);
         }
       }
-      this.logger.error(`Error sending message: ${error.message}`);
+      this.logger.error(
+        `Error sending message: ${error instanceof Error ? error.message : String(error)}`,
+      );
       throw error;
     } finally {
       await queryRunner.release();
@@ -446,7 +450,7 @@ export class MessagesService {
     messageId: string,
     userId: string,
     forEveryone: boolean = false,
-  ): Promise<void> {
+  ): Promise<{ conversationId: string }> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -467,15 +471,19 @@ export class MessagesService {
       }
 
       if (forEveryone) {
-        //* Delete for everyone (soft delete the message)
-        await queryRunner.manager.softDelete(Message, { id: messageId });
-
-        //* Decrement conversation message count
-        await queryRunner.manager.decrement(
-          Conversation,
-          { id: message.conversationId },
-          'messageCount',
-          1,
+        //* Delete for everyone — a tombstone, not TypeORM's own soft-delete
+        //* (`deletedAt`): the row stays in place with content/media stripped so
+        //* every participant still sees it in the timeline as "This message was
+        //* deleted", instead of it silently vanishing (and instead of being
+        //* excluded from every future query the way `softDelete` would leave it).
+        await queryRunner.manager.update(
+          Message,
+          { id: messageId },
+          {
+            content: '',
+            media: null,
+            deletedForEveryoneAt: new Date(),
+          },
         );
       } else {
         //* Delete for me only (update deletedForUser fields)
@@ -494,9 +502,13 @@ export class MessagesService {
       this.logger.log(
         `Message ${messageId} deleted by user ${userId} (forEveryone: ${forEveryone})`,
       );
-    } catch (error) {
+
+      return { conversationId: message.conversationId };
+    } catch (error: unknown) {
       await queryRunner.rollbackTransaction();
-      this.logger.error(`Error deleting message: ${error.message}`);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      this.logger.error(`Error deleting message: ${errorMessage}`);
       throw error;
     } finally {
       await queryRunner.release();

@@ -6,7 +6,12 @@ import { useCurrentUser } from "@/stores/useStore";
 import { mapConversation } from "@/lib/mapper";
 import { toast } from "sonner";
 import { isAxiosError } from "axios";
-import { upsertMessage, patchMessage, removeMessage } from "@/lib/chat/messages-cache";
+import {
+  upsertMessage,
+  patchMessage,
+  removeMessage,
+  applyMessagesRead,
+} from "@/lib/chat/messages-cache";
 import { registerSendController, clearSendController } from "@/lib/chat/send-controllers";
 
 export const useChat = () => {
@@ -74,6 +79,13 @@ export const useChat = () => {
         .map((msg) => msg.id);
       if (unreadIds.length > 0) {
         markMessagesReadSocket(conversationId, unreadIds);
+        //* The server's `messages_read` broadcast is sent with `socket.to(...)`,
+        //* which excludes the sender's own socket (it's meant for *other*
+        //* participants) — so without this, this client's own `readBy` never
+        //* gains its own id, `unreadIds` never shrinks, and any unrelated cache
+        //* update (a reaction, a new message elsewhere) re-triggers this effect
+        //* and re-marks the same messages read every time.
+        applyMessagesRead(conversationId, user.id, unreadIds);
       }
     },
     [markMessagesReadSocket, user]

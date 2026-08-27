@@ -196,6 +196,18 @@ export function applyReactionRemoved(
   });
 }
 
+/** Turns a message into a "This message was deleted" tombstone in place — the
+ *  bubble stays in the timeline (matching what the server now does) rather than
+ *  leaving a gap or requiring a refetch to notice it's gone. */
+export function applyMessageDeleted(conversationId: string, messageId: string) {
+  patchMessage(conversationId, messageId, {
+    content: "",
+    media: undefined,
+    reactions: [],
+    deletedForEveryoneAt: new Date().toISOString(),
+  });
+}
+
 export function applyMessagesRead(
   conversationId: string,
   userId: string,

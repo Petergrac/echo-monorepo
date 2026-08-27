@@ -28,6 +28,7 @@ import {
   applyReactionAdded,
   applyReactionRemoved,
   applyMessagesRead,
+  applyMessageDeleted,
 } from "@/lib/chat/messages-cache";
 
 export interface UserTyping {
@@ -232,6 +233,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
         chatMessage.sender.id !== currentUser.id
       ) {
         markMessagesAsReadSocket(conversationId, [chatMessage.id]);
+        //* Server's `messages_read` broadcast excludes the sender's own socket
+        //* (see the identical note in useChat's markVisibleMessagesRead) — apply
+        //* it locally too, or this message stays "unread" from this client's own
+        //* point of view and gets re-marked on every unrelated cache update.
+        applyMessagesRead(conversationId, currentUser.id, [chatMessage.id]);
       }
 
       //* Show notification if not in active conversation
@@ -300,6 +306,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     socket.on("messages_read", (data) => {
       applyMessagesRead(data.conversationId, data.userId, data.messageIds);
+    });
+
+    socket.on("message_deleted", (data) => {
+      applyMessageDeleted(data.conversationId, data.messageId);
     });
 
     socket.on("conversation_updated", (conversation) => {

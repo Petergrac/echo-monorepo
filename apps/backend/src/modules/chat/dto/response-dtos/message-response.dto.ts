@@ -133,4 +133,9 @@ export class MessageResponseDto implements MessageDto {
   @IsOptional()
   @IsString()
   deletedForUserId?: string;
+
+  @Expose()
+  @IsOptional()
+  @IsString()
+  deletedForEveryoneAt?: string;
 }

@@ -91,4 +91,12 @@ export class Message extends CoreEntity {
 
   @Column({ nullable: true })
   deletedForUserId: string;
+
+  //? "Delete for everyone" — a tombstone, not TypeORM's own @DeleteDateColumn
+  //? (`deletedAt` on CoreEntity): that column makes a row invisible to every
+  //? future query by default, but a WhatsApp-style delete keeps the message in
+  //? place in the timeline with its content/media stripped, so every
+  //? participant sees "This message was deleted" instead of a jarring gap.
+  @Column({ type: 'timestamptz', nullable: true })
+  deletedForEveryoneAt: Date | null;
 }

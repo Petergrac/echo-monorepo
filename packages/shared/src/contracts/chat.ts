@@ -44,6 +44,10 @@ export interface MessageDto {
   updatedAt: string;
   deletedForUserAt?: string;
   deletedForUserId?: string;
+  /** Set when the sender deleted this message "for everyone" — content/media are
+   * already stripped server-side; clients render a "This message was deleted"
+   * placeholder rather than hiding the message outright (see MSG-DELETE-1). */
+  deletedForEveryoneAt?: string;
 }
 
 /** Current edit target for the message composer — one shared shape (fixes FE-3). */
@@ -142,5 +146,6 @@ export interface ChatServerToClientEvents {
     emoji: string;
   };
   messages_read: { conversationId: string; userId: string; messageIds: string[] };
+  message_deleted: { conversationId: string; messageId: string };
   error: { message: string };
 }

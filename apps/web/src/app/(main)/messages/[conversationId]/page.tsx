@@ -318,6 +318,7 @@ export default function ConversationPage() {
         conversationId={conversationId}
         onSend={handleSend}
         replyTo={replyToMessage}
+        onCancelReply={() => setReplyToMessage(null)}
       />
 
       {/* Participants Dialog */}
