@@ -79,6 +79,7 @@ export class PostsService {
         visibility: cdto.visibility,
         author: { id: userId },
         mediaCount: verifiedMedia.length,
+        isSensitive: cdto.isSensitive ?? false,
       });
       const savedPost = await queryRunner.manager.save(Post, post);
       //* 3. Save media entities if files exist
@@ -301,6 +302,7 @@ export class PostsService {
         content: udto.content ?? post.content,
         visibility: udto.visibility ?? post.visibility,
         mediaCount: udto.media ? mediaUpdates.length : post.mediaCount,
+        isSensitive: udto.isSensitive ?? post.isSensitive,
       });
 
       //* 3.1. Extract new hashtags and mentions if content changed

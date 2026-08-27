@@ -74,6 +74,7 @@ export default function PostCard({ post }: PostCardProps) {
                 media={post.media}
                 postId={post.id}
                 isOwner={post.author.id === user.id}
+                isSensitive={post.isSensitive}
               />
             )}{" "}
           </div>

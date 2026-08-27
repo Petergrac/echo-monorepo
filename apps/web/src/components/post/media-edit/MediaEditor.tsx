@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { EditSpec, MediaFilter } from "@echo/shared";
+import { buildEditPreviewFilter } from "@/lib/media/editSpecPreview";
 
 const FILTERS: { value: MediaFilter; label: string; css: string }[] = [
   { value: "none", label: "None", css: "" },
@@ -54,14 +55,7 @@ export default function MediaEditor({
     setCroppedAreaPixels(pixels);
   }, []);
 
-  const previewFilterCss = [
-    filter === "sepia" ? "sepia(1)" : "",
-    filter === "grayscale" ? "grayscale(1)" : "",
-    `brightness(${1 + brightness / 100})`,
-    `contrast(${1 + contrast / 100})`,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const previewFilterCss = buildEditPreviewFilter({ filter, brightness, contrast });
 
   const handleSave = () => {
     const spec: EditSpec = {};

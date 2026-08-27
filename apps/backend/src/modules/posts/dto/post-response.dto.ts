@@ -56,6 +56,9 @@ export class PostResponseDto implements PostDto {
   @Expose()
   repostContent: string | null;
 
+  @Expose()
+  isSensitive: boolean;
+
   @Exclude()
   updatedAt?: Date;
 

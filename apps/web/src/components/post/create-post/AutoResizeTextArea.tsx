@@ -55,9 +55,7 @@ const AutoResizeTextarea = forwardRef<
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
-        className={`w-full text-sm placeholder:text-sm  placeholder:text-gray-400 bg-transparent outline-none rounded-sm min-h-[${
-          rows * 24
-        }px] resize-none ${className}`}
+        className={`w-full text-xl placeholder:text-xl placeholder:text-gray-400 bg-transparent outline-none rounded-sm resize-none ${className}`}
         rows={rows}
       />
     );

@@ -34,6 +34,7 @@ export interface PostDto {
   hasReposted: boolean;
   hasReplied: boolean;
   repostContent: string | null;
+  isSensitive: boolean;
 }
 
 export interface ReplyDto {
@@ -56,6 +57,7 @@ export const createPostSchema = z.object({
     .array(z.object({ publicId: z.string(), editSpec: editSpecSchema.optional() }))
     .max(5)
     .optional(),
+  isSensitive: z.boolean().optional(),
 });
 
 export type CreatePost = z.infer<typeof createPostSchema>;

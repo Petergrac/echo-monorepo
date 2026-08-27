@@ -1,6 +1,7 @@
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsOptional,
   IsString,
@@ -63,4 +64,13 @@ export class CreatePostDto {
   @ValidateNested({ each: true })
   @Type(() => MediaPublicIdDto)
   media?: MediaPublicIdDto[];
+
+  @ApiPropertyOptional({
+    description:
+      'Mark this post as sensitive content. Media renders blurred with a reveal toggle until the viewer opts in.',
+    default: false,
+  })
+  @IsBoolean()
+  @IsOptional()
+  isSensitive?: boolean;
 }

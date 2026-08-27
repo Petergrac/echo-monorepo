@@ -54,6 +54,9 @@ export class Post extends CoreEntity {
   @Column({ default: 0 })
   mediaCount: number;
 
+  @Column({ default: false })
+  isSensitive: boolean;
+
   /**
    * TODO ================ RELATIONS =======
    */

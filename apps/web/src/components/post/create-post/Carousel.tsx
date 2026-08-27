@@ -10,17 +10,26 @@ import {
   CarouselPrevious,
   type CarouselApi,
 } from "@/components/ui/carousel";
-import { X, Video, File, Image as ImageIcon, Pencil } from "lucide-react";
+import { X, Video, File, Image as ImageIcon, Pencil, Crop } from "lucide-react";
 import { Button } from "../../ui/button";
+import { buildEditPreviewFilter } from "@/lib/media/editSpecPreview";
+import type { EditSpec } from "@echo/shared";
 
 interface FilePreviewProps {
   files: FileList | null;
   setFiles: (files: FileList | null) => void;
   onEditFile?: (file: File) => void;
   hasEdit?: (file: File) => boolean;
+  getEditSpec?: (file: File) => EditSpec | undefined;
 }
 
-const FilePreview = ({ files, setFiles, onEditFile, hasEdit }: FilePreviewProps) => {
+const FilePreview = ({
+  files,
+  setFiles,
+  onEditFile,
+  hasEdit,
+  getEditSpec,
+}: FilePreviewProps) => {
   const [api, setApi] = React.useState<CarouselApi>();
   const [current, setCurrent] = React.useState(0);
   const [count, setCount] = React.useState(0);
@@ -159,15 +168,24 @@ const FilePreview = ({ files, setFiles, onEditFile, hasEdit }: FilePreviewProps)
                     </Button>
                   )}
 
-                  <CardContent className="flex aspect-square items-center justify-center p-0">
+                  <CardContent className="relative flex aspect-square items-center justify-center p-0">
                     {file.type.startsWith("image/") ? (
                       fileUrl ? (
-                        <img
-                          src={fileUrl}
-                          alt={`Preview ${index + 1}`}
-                          className="w-full max-h-[400px] object-contain rounded-lg"
-                          loading="lazy"
-                        />
+                        <>
+                          <img
+                            src={fileUrl}
+                            alt={`Preview ${index + 1}`}
+                            className="w-full max-h-[400px] object-contain rounded-lg"
+                            style={{ filter: buildEditPreviewFilter(getEditSpec?.(file)) }}
+                            loading="lazy"
+                          />
+                          {getEditSpec?.(file)?.crop && (
+                            <div className="absolute bottom-2 left-2 bg-black/60 text-white text-xs px-2 py-1 rounded-full flex items-center gap-1">
+                              <Crop className="h-3 w-3" />
+                              Cropped
+                            </div>
+                          )}
+                        </>
                       ) : (
                         <div className="flex flex-col items-center justify-center p-8">
                           <ImageIcon className="text-4xl mb-2 text-gray-400" />

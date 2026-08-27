@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState, useMemo } from "react";
 import { Button } from "../../ui/button";
-import { Upload, Image as ImageIcon, X } from "lucide-react";
+import { Image as ImageIcon, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -111,11 +111,12 @@ const MediaUpload = ({
         className="hidden"
       />
 
-      {/* Drop zone (shown when no files) */}
+      {/* Drop zone (shown when no files) — compact single row; the whole row is clickable
+          and drag-droppable, so it doesn't need a separate button beneath it. */}
       {fileArray.length === 0 && (
         <div
           className={cn(
-            "border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-all",
+            "border border-dashed rounded-lg px-3 py-2 flex items-center gap-2 cursor-pointer transition-all text-sm text-gray-500",
             isDragging
               ? "border-blue-500 bg-blue-500/10"
               : "border-gray-700 hover:border-blue-500 hover:bg-blue-500/5"
@@ -125,19 +126,8 @@ const MediaUpload = ({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
         >
-          <div className="flex flex-col items-center justify-center gap-3">
-            <Upload className="h-10 w-10 text-gray-500" />
-            <div>
-              <p className="font-medium">Drag & drop images/videos here</p>
-              <p className="text-sm text-gray-500 mt-1">
-                or click to browse (max {maxFiles} files)
-              </p>
-            </div>
-            <Button type="button" variant="outline" size="sm" className="mt-2">
-              <ImageIcon className="h-4 w-4 mr-2" />
-              Select Files
-            </Button>
-          </div>
+          <ImageIcon className="h-4 w-4 shrink-0" />
+          <span>Add photos or videos — drag & drop or click (max {maxFiles})</span>
         </div>
       )}
 

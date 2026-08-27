@@ -16,6 +16,8 @@ import MediaEditor from "../media-edit/MediaEditor";
 import { toast } from "sonner";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { EditSpec } from "@echo/shared";
+import { cn } from "@/lib/utils";
+import { TriangleAlert } from "lucide-react";
 
 type VisibilitySetting = "public" | "followers" | "private";
 type feedTypeType = "forYou" | "following";
@@ -26,6 +28,7 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [visibilitySetting, setVisibilitySetting] =
     useState<VisibilitySetting>("public");
+  const [isSensitive, setIsSensitive] = useState(false);
   const [editSpecs, setEditSpecs] = useState<Map<File, EditSpec>>(new Map());
   const [editingFile, setEditingFile] = useState<File | null>(null);
   const [editingFileUrl, setEditingFileUrl] = useState<string | null>(null);
@@ -76,6 +79,7 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
           publicId: u.publicId,
           editSpec: editSpecs.get(fileArray[index]),
         })),
+        isSensitive,
       });
     },
     onSuccess: () => {
@@ -87,6 +91,7 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
       setFiles(null);
       setEditSpecs(new Map());
       setVisibilitySetting("public");
+      setIsSensitive(false);
     },
     onSettled: () => {
       setIsUploading(false);
@@ -169,6 +174,7 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
               setFiles={setFiles}
               onEditFile={openEditor}
               hasEdit={(file) => editSpecs.has(file)}
+              getEditSpec={(file) => editSpecs.get(file)}
             />
           )}
 
@@ -183,11 +189,29 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
           )}
 
           {/*//? Reply Settings and Character Counter */}
-          <div className="flex justify-between items-center">
-            <VisibilitySelect
-              value={visibilitySetting}
-              onChange={setVisibilitySetting}
-            />
+          <div className="flex justify-between items-center gap-2">
+            <div className="flex items-center gap-2">
+              <VisibilitySelect
+                value={visibilitySetting}
+                onChange={setVisibilitySetting}
+              />
+              {files && files.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsSensitive((v) => !v)}
+                  title="Mark media as sensitive — it will render blurred until a viewer chooses to reveal it"
+                  className={cn(
+                    "flex items-center gap-2 text-sm border-4 px-3 py-1 rounded-full transition-colors",
+                    isSensitive
+                      ? "text-red-500 bg-red-500/10"
+                      : "text-gray-400 hover:bg-gray-500/10",
+                  )}
+                >
+                  <TriangleAlert size={15} />
+                  {isSensitive ? "Sensitive" : "Mark sensitive"}
+                </button>
+              )}
+            </div>
             <CharacterProgress tweetSize={tweetContent.length} />
           </div>
 
