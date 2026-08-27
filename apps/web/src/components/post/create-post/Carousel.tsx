@@ -10,15 +10,17 @@ import {
   CarouselPrevious,
   type CarouselApi,
 } from "@/components/ui/carousel";
-import { X, Video, File, Image as ImageIcon } from "lucide-react";
+import { X, Video, File, Image as ImageIcon, Pencil } from "lucide-react";
 import { Button } from "../../ui/button";
 
 interface FilePreviewProps {
   files: FileList | null;
   setFiles: (files: FileList | null) => void;
+  onEditFile?: (file: File) => void;
+  hasEdit?: (file: File) => boolean;
 }
 
-const FilePreview = ({ files, setFiles }: FilePreviewProps) => {
+const FilePreview = ({ files, setFiles, onEditFile, hasEdit }: FilePreviewProps) => {
   const [api, setApi] = React.useState<CarouselApi>();
   const [current, setCurrent] = React.useState(0);
   const [count, setCount] = React.useState(0);
@@ -142,6 +144,20 @@ const FilePreview = ({ files, setFiles }: FilePreviewProps) => {
                   >
                     <X className="h-3 w-3" />
                   </Button>
+
+                  {/* Edit button — images only */}
+                  {file.type.startsWith("image/") && onEditFile && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="absolute top-2 left-2 z-10 h-7 rounded-full"
+                      onClick={() => onEditFile(file)}
+                    >
+                      <Pencil className="h-3 w-3 mr-1" />
+                      {hasEdit?.(file) ? "Edited" : "Edit"}
+                    </Button>
+                  )}
 
                   <CardContent className="flex aspect-square items-center justify-center p-0">
                     {file.type.startsWith("image/") ? (

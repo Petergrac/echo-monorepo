@@ -39,6 +39,8 @@ Impact: **H** = changes the scaling ceiling / request latency materially · **M*
 | OPT-11 | M | like/bookmark/repost/follow tables | The hot `getPostsStatus` lookups and toggle checks need composite indexes. | Composite **unique** `(userId, postId)` on like/bookmark/repost and `(followerId, followingId)` on follow — back the status queries **and** serve as idempotency keys. | 2 |
 | OPT-14 | L | engagement mutations | Each mutation issues several **sequential** `cacheManager.del` awaits + an extra post re-fetch. | Batch cache ops (one round trip / tag-based invalidation); avoid the extra read. | 7 |
 | OPT-12 | L | `getPostReplies` | `loadRelationCountAndMap` issues a correlated subquery per row — fine at small N, watch at scale. | Revisit if reply lists get large (windowed count / denormalized `directDescendantsCount`). | later |
+| OPT-16 | M | `admin.service.getSystemMetrics` | ~20 `count()` queries per dashboard load, every load. | Cache the metrics block in Redis (short TTL); consider maintained counters. | 8 |
+| OPT-17 | M | `admin.service.getDailyStats` | 3 `count()` queries **per day** in a loop (N days → 3N queries). | Single `GROUP BY date` query per metric (or one CTE) over the window. | 8 |
 
 ---
 

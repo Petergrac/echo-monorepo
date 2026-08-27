@@ -1,8 +1,9 @@
-# Phase 8 — Cleanup, Correctness & Hardening
+# Phase 9 — Cleanup, Correctness & Hardening
 
 **Goal:** pay down the remaining hygiene, security, config, and dependency debt so no broken
 windows remain, then lock quality in with lint/typecheck/tests. This is intentionally the
-**last** phase — after monorepo, contract, DB, media, real-time, feed, BFF, and performance work.
+**last** phase — after monorepo, contract, DB, media, real-time, feed, BFF, performance, and
+admin work.
 
 **Principles:** _No Broken Windows_; _fail fast_; _don't program by coincidence_. Every rule
 in `CLAUDE.md` is enforced by the end of this phase.

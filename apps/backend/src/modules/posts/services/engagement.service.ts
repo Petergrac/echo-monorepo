@@ -31,6 +31,7 @@ import { PostStatusService } from './post-status.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { buildPageMeta } from '../../../common/pagination/build-page-meta';
+import { MediaMeta } from '@echo/shared';
 
 @Injectable()
 export class EngagementService {
@@ -356,24 +357,6 @@ export class EngagementService {
   //TODO ==================== PRIVATE HELPER FUNCTIONS ====================
 
   /**
-   *todo-> Upload files to Cloudinary and return structured upload response
-   */
-  private async uploadFilesToCloudinary(files: Express.Multer.File[]) {
-    if (!files || files.length === 0) return [];
-
-    const uploadPromises = files.map((file) =>
-      this.cloudinary.uploadFile(file),
-    );
-    const uploadResults = await Promise.all(uploadPromises);
-
-    return uploadResults.map((result) => ({
-      url: result.secure_url || result.url,
-      resourceType: result.resource_type,
-      publicId: result.public_id,
-    }));
-  }
-
-  /**
    *todo-> Delete files from Cloudinary
    */
   private async deleteFilesFromCloudinary(
@@ -393,16 +376,21 @@ export class EngagementService {
    */
   private async saveMediaEntities(
     queryRunner: QueryRunner,
-    uploadedMedia: { url: string; publicId: string; resourceType: string }[],
+    verifiedMedia: MediaMeta[],
     replyId: string,
   ) {
-    if (!uploadedMedia || uploadedMedia.length === 0) return;
+    if (!verifiedMedia || verifiedMedia.length === 0) return;
 
-    const mediaEntities = uploadedMedia.map((media) =>
+    const mediaEntities = verifiedMedia.map((media) =>
       this.mediaRepo.create({
         mediaUrl: media.url,
         publicId: media.publicId,
         resourceType: media.resourceType,
+        width: media.width ?? null,
+        height: media.height ?? null,
+        durationMs: media.duration ? Math.round(media.duration * 1000) : null,
+        bytes: media.bytes ?? null,
+        format: media.format ?? null,
         reply: { id: replyId },
       }),
     );
@@ -464,15 +452,19 @@ export class EngagementService {
   }
 
   /**
-   *todo========> Delete old media and upload new media for reply update
+   *todo========> Delete old media and verify new media for reply update
    */
   private async updateReplyMedia(
     queryRunner: QueryRunner,
     originalMedia: Media[],
-    newFiles: Express.Multer.File[] | undefined,
+    newMedia: { publicId: string }[] | undefined,
+    userId: string,
   ) {
-    if (newFiles && newFiles.length > 0) {
-      const uploadedMedia = await this.uploadFilesToCloudinary(newFiles);
+    if (newMedia && newMedia.length > 0) {
+      const verifiedMedia = await this.cloudinary.verifyMediaBatch(
+        newMedia.map((m) => m.publicId),
+        `echo/posts/${userId}`,
+      );
 
       if (originalMedia.length > 0) {
         const allDeletePromises = originalMedia.flatMap((media) => [
@@ -482,7 +474,7 @@ export class EngagementService {
         await Promise.allSettled(allDeletePromises);
       }
 
-      return uploadedMedia;
+      return verifiedMedia;
     }
 
     return [];
@@ -493,7 +485,6 @@ export class EngagementService {
     postId: string,
     userId: string,
     createReplyDto: CreateReplyDto,
-    files?: Express.Multer.File[],
     ip?: string,
     userAgent?: string,
   ) {
@@ -501,11 +492,7 @@ export class EngagementService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
-    let uploadedResponse: {
-      url: string;
-      resourceType: string;
-      publicId: string;
-    }[] = [];
+    let uploadedResponse: MediaMeta[] = [];
 
     try {
       //* 0.Invalidate the cached post
@@ -530,11 +517,16 @@ export class EngagementService {
       }
 
       //* 3. Validate content/media
-      if (!createReplyDto.content && !files)
+      if (!createReplyDto.content && !createReplyDto.media?.length)
         throw new BadRequestException('Content or image should exist');
 
-      //* 4. Upload files if provided
-      uploadedResponse = await this.uploadFilesToCloudinary(files!);
+      //* 4. Verify direct-uploaded media against Cloudinary if provided
+      if (createReplyDto.media?.length) {
+        uploadedResponse = await this.cloudinary.verifyMediaBatch(
+          createReplyDto.media.map((m) => m.publicId),
+          `echo/posts/${userId}`,
+        );
+      }
 
       //* 5. Create and save reply
       const reply = this.replyRepo.create({
@@ -620,18 +612,13 @@ export class EngagementService {
     userId: string,
     updateDto: UpdateReplyDto,
     replyId: string,
-    files?: Express.Multer.File[],
     ip?: string,
     userAgent?: string,
   ) {
     const queryRunner = this.dataSource.manager.connection.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
-    let uploadedResponse: {
-      url: string;
-      resourceType: string;
-      publicId: string;
-    }[] = [];
+    let uploadedResponse: MediaMeta[] = [];
 
     try {
       //* 1. Check if reply exists
@@ -657,14 +644,15 @@ export class EngagementService {
       }
 
       //* 4. Validate content/media
-      if (!updateDto.content?.trim() && (!files || files.length === 0))
+      if (!updateDto.content?.trim() && !updateDto.media?.length)
         throw new BadRequestException('Content or File is needed');
 
-      //* 5. Update media (delete old, upload new)
+      //* 5. Update media (verify new, delete old)
       uploadedResponse = await this.updateReplyMedia(
         queryRunner,
         originalReply.media,
-        files,
+        updateDto.media,
+        userId,
       );
 
       //* 6. Update reply

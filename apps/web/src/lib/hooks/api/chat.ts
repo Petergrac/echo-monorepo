@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../api/axios";
 import { useUniversalInfiniteQuery } from "../useUniversalInfiniteQuery";
+import { uploadMediaFile } from "@/lib/upload/uploadMedia";
 import { ChatMessage, Conversation } from "@/types/chat";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -126,21 +127,15 @@ export const useSendMessage = () => {
       replyToId?: string;
       file?: File;
     }) => {
-      const formData = new FormData();
-      formData.append("content", content);
-      formData.append("type", type);
-      if (replyToId) formData.append("replyToId", replyToId);
-      if (file) formData.append("file", file);
+      //* Upload the attachment directly to Cloudinary first, then send metadata-only JSON
+      const media = file ? await uploadMediaFile("chat", file) : undefined;
 
-      const response = await api.post(
-        `chat/conversations/${conversationId}/messages`,
-        formData,
-        {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        },
-      );
+      const response = await api.post(`chat/conversations/${conversationId}/messages`, {
+        content,
+        type,
+        replyToId,
+        media: media ? { publicId: media.publicId } : undefined,
+      });
       return response.data;
     },
     onSuccess: (variables) => {

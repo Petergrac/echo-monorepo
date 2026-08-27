@@ -2,11 +2,27 @@ import {
   IsEnum,
   IsString,
   IsOptional,
-  IsObject,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { MessageType } from '../entities/message.entity';
+
+/**
+ * Only the publicId a direct-to-Cloudinary upload produced is accepted from the client —
+ * url/width/height/mimeType/etc are never trusted from the request (MEDIA-4). The server
+ * looks the asset up by publicId via CloudinaryService.getResource and builds the stored
+ * MessageMediaDto entirely from that verified result.
+ */
+export class MediaPublicIdDto {
+  @ApiProperty({
+    description:
+      'The publicId returned by POST /uploads/sign after a direct upload',
+  })
+  @IsString()
+  publicId: string;
+}
 
 export class SendMessageDto {
   @ApiProperty({
@@ -37,26 +53,12 @@ export class SendMessageDto {
   replyToId?: string;
 
   @ApiPropertyOptional({
-    description: 'Media metadata (for uploaded files)',
-    example: {
-      url: 'https://example.com/file.jpg',
-      publicId: 'chat/folder/file_jpg',
-      mimeType: 'image/jpeg',
-      width: 1920,
-      height: 1080,
-      duration: null,
-      bytes: 1024000,
-    },
+    description:
+      'Media attachment — publicId obtained from a direct-to-Cloudinary upload via POST /uploads/sign',
+    type: MediaPublicIdDto,
   })
-  @IsObject()
   @IsOptional()
-  media?: {
-    url: string;
-    publicId: string;
-    mimeType: string;
-    width?: number;
-    height?: number;
-    duration?: number;
-    bytes?: number;
-  };
+  @ValidateNested()
+  @Type(() => MediaPublicIdDto)
+  media?: MediaPublicIdDto;
 }

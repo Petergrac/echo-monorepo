@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Media } from "@/types/post";
+import { buildVideoPosterUrl } from "@/lib/media/cloudinaryUrl";
 import { Play, Image as ImageIcon } from "lucide-react";
 import Image from "next/image";
 
@@ -34,7 +35,7 @@ export default function MediaItem({ media }: MediaItemProps) {
         )}
         <video
           src={media.mediaUrl}
-          poster={`${media.mediaUrl}?thumbnail`}
+          poster={buildVideoPosterUrl(media.mediaUrl)}
           className="w-full h-full object-cover"
           controls
           onLoadedMetadata={() => setIsLoading(false)}

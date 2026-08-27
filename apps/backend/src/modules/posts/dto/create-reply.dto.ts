@@ -1,5 +1,14 @@
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { MediaPublicIdDto } from './create-post.dto';
 
 export class CreateReplyDto {
   @ApiPropertyOptional({
@@ -19,6 +28,18 @@ export class CreateReplyDto {
   @IsString()
   @IsOptional()
   parentReplyId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Media attachment — publicId obtained from a direct-to-Cloudinary upload via POST /uploads/sign (max 1)',
+    type: [MediaPublicIdDto],
+  })
+  @IsArray()
+  @IsOptional()
+  @ArrayMaxSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => MediaPublicIdDto)
+  media?: MediaPublicIdDto[];
 }
 
 export class UpdateReplyDto {
@@ -39,4 +60,16 @@ export class UpdateReplyDto {
   @IsString()
   @IsOptional()
   parentReplyId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Media attachment — publicId obtained from a direct-to-Cloudinary upload via POST /uploads/sign (max 1)',
+    type: [MediaPublicIdDto],
+  })
+  @IsArray()
+  @IsOptional()
+  @ArrayMaxSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => MediaPublicIdDto)
+  media?: MediaPublicIdDto[];
 }

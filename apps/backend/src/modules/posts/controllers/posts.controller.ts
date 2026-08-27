@@ -9,9 +9,7 @@ import {
   Post,
   Query,
   Req,
-  UploadedFiles,
   UseGuards,
-  UseInterceptors,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -19,18 +17,15 @@ import {
   ApiTags,
   ApiOperation,
   ApiResponse,
-  ApiBody,
   ApiParam,
   ApiQuery,
-  ApiConsumes,
 } from '@nestjs/swagger';
 import { PostsService } from '../services/posts.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CreatePostDto } from '../dto/create-post.dto';
-import { FilesInterceptor } from '@nestjs/platform-express';
-import { FileValidationPipe } from '../pipes/file-validation.pipe';
 import type { Request } from 'express';
 import { UpdatePostDto } from '../dto/update-post.dto';
+import { PatchMediaEditDto } from '../dto/patch-media-edit.dto';
 import { FeedService } from '../services/feed.service';
 import { Throttle } from '@nestjs/throttler';
 import { PostResponseDto } from '../dto/post-response.dto';
@@ -63,53 +58,12 @@ export class PostsController {
     status: 401,
     description: 'Unauthorized - Authentication required',
   })
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        content: {
-          type: 'string',
-          description: 'Post content (max 200 characters)',
-          example: 'Check out this amazing sunset!',
-          maxLength: 200,
-        },
-        visibility: {
-          type: 'string',
-          enum: ['public', 'followers', 'private'],
-          description: 'Post visibility setting',
-          example: 'public',
-        },
-        media: {
-          type: 'array',
-          items: {
-            type: 'string',
-            format: 'binary',
-          },
-          description:
-            'Media files to upload (images, videos, gifs) - max 5 files',
-          maxItems: 5,
-        },
-      },
-    },
-  })
-  @UseInterceptors(FilesInterceptor('media', 5))
   @Post()
-  async createPost(
-    @Req() req: Request,
-    @UploadedFiles(FileValidationPipe) files: Express.Multer.File[],
-    @Body() body: CreatePostDto,
-  ) {
+  async createPost(@Req() req: Request, @Body() body: CreatePostDto) {
     const userId = (req.user as { userId: string }).userId;
     const ip = req.ip;
     const userAgent = req.get('user-agent');
-    return await this.postsService.createPost(
-      userId,
-      body,
-      files,
-      ip,
-      userAgent,
-    );
+    return await this.postsService.createPost(userId, body, ip, userAgent);
   }
 
   @ApiOperation({
@@ -173,53 +127,44 @@ export class PostsController {
     description: 'Post UUID',
     example: '123e4567-e89b-12d3-a456-426614174000',
   })
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        content: {
-          type: 'string',
-          description: 'Updated post content (max 200 characters)',
-          example: 'Updated post content',
-          maxLength: 200,
-        },
-        visibility: {
-          type: 'string',
-          enum: ['public', 'followers', 'private'],
-          description: 'Updated post visibility',
-          example: 'public',
-        },
-        media: {
-          type: 'array',
-          items: {
-            type: 'string',
-            format: 'binary',
-          },
-          description: 'Updated media files - max 5 files',
-          maxItems: 5,
-        },
-      },
-    },
-  })
-  @UseInterceptors(FilesInterceptor('media', 5))
   @Patch(':id')
   async patchPost(
     @Body() dto: UpdatePostDto,
     @Param('id', new ParseUUIDPipe()) postId: string,
-    @UploadedFiles(FileValidationPipe) files: Express.Multer.File[],
     @Req() req: Request,
   ) {
     const userId = (req.user as { userId: string }).userId;
     const ip = req.ip;
     const userAgent = req.get('user-agent');
-    return this.postsService.updatePost(
+    return this.postsService.updatePost(postId, userId, dto, ip, userAgent);
+  }
+
+  @ApiOperation({
+    summary: 'Edit a post media item',
+    description:
+      "Apply (or clear, with editSpec: null) a non-destructive crop/rotate/adjust edit on one of the post author's own media items. The original asset is never mutated.",
+  })
+  @ApiResponse({ status: 200, description: 'Media updated successfully' })
+  @ApiResponse({ status: 404, description: 'Post or media not found' })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden - Cannot edit others posts',
+  })
+  @ApiParam({ name: 'id', description: 'Post UUID' })
+  @ApiParam({ name: 'mediaId', description: 'Media UUID' })
+  @Patch(':id/media/:mediaId')
+  async patchMediaEdit(
+    @Body() dto: PatchMediaEditDto,
+    @Param('id', new ParseUUIDPipe()) postId: string,
+    @Param('mediaId', new ParseUUIDPipe()) mediaId: string,
+    @Req() req: Request,
+  ) {
+    const userId = (req.user as { userId: string }).userId;
+    return this.postsService.updateMediaEditSpec(
       postId,
+      mediaId,
       userId,
-      dto,
-      files,
-      ip,
-      userAgent,
+      dto.editSpec,
     );
   }
 

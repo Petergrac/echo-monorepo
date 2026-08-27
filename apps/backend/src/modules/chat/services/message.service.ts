@@ -18,12 +18,25 @@ import { Conversation } from '../entities/conversation.entity';
 import { ConversationParticipant } from '../entities/conversation-participant.entity';
 import { SendMessageDto } from '../dto/send-message.dto';
 import { CloudinaryService } from '../../../common/cloudinary/cloudinary.service';
-import { UploadApiResponse } from 'cloudinary';
 import { plainToInstance } from 'class-transformer';
 import { MessageResponseDto } from '../dto/response-dtos/message-response.dto';
 import { ReactionResponseDto } from '../dto/response-dtos/reaction-response.dto';
-import { PageMeta } from '@echo/shared';
+import { PageMeta, MessageMediaDto } from '@echo/shared';
 import { buildPageMeta } from '../../../common/pagination/build-page-meta';
+
+/** Maps Cloudinary's `format` (from the verified resource) to a MIME type for the closed,
+ * allow-listed set of formats chat/post uploads accept. */
+const FORMAT_TO_MIME_TYPE: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  mp3: 'audio/mp3',
+};
 
 export interface PaginatedMessages {
   messages: Message[];
@@ -54,7 +67,6 @@ export class MessagesService {
     conversationId: string,
     senderId: string,
     sendDto: SendMessageDto,
-    file?: Express.Multer.File,
   ): Promise<MessageResponseDto | null> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -95,18 +107,26 @@ export class MessagesService {
         }
       }
 
-      //* 3. Handle file upload if provided
-      let mediaInfo = sendDto.media;
-      if (file) {
-        const uploadResult: UploadApiResponse =
-          await this.cloudinaryService.uploadFile(file);
+      //* 3. Verify the uploaded media against Cloudinary — never trust client-supplied
+      //*    url/width/height/mimeType (MEDIA-4). If verification fails, nothing is saved.
+      let mediaInfo: MessageMediaDto | undefined;
+      if (sendDto.media?.publicId) {
+        const verified = await this.cloudinaryService.getResource(
+          sendDto.media.publicId,
+          `echo/chat/${senderId}`,
+        );
         mediaInfo = {
-          url: uploadResult.secure_url || uploadResult.url,
-          publicId: uploadResult.public_id,
-          mimeType: file.mimetype,
-          width: uploadResult.width,
-          height: uploadResult.height,
-          bytes: uploadResult.bytes,
+          url: verified.url,
+          publicId: verified.publicId,
+          mimeType: verified.format
+            ? (FORMAT_TO_MIME_TYPE[verified.format] ??
+              'application/octet-stream')
+            : 'application/octet-stream',
+          width: verified.width,
+          height: verified.height,
+          duration: verified.duration,
+          bytes: verified.bytes,
+          format: verified.format,
         };
       }
 

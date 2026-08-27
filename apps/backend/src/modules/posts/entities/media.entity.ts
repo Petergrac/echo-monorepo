@@ -2,7 +2,7 @@ import { Entity, Column, ManyToOne, JoinColumn, Index } from 'typeorm';
 import { Post } from './post.entity';
 import { Reply } from './reply.entity';
 import { CoreEntity } from '../../../common/entities/common.entity';
-import { MediaResourceType } from '@echo/shared';
+import { EditSpec, MediaResourceType } from '@echo/shared';
 
 export { MediaResourceType };
 
@@ -16,11 +16,10 @@ export class Media extends CoreEntity {
   @Column()
   mediaUrl: string;
 
-  // Stored as the raw string Cloudinary's `resource_type` returns (currently broader than
-  // MediaResourceType — e.g. 'raw'/'auto'). Narrowing this to a real MediaResourceType
-  // column, verified server-side against Cloudinary, is Phase 3 (media uploads) work.
-  @Column()
-  resourceType: string;
+  // Narrowed from Cloudinary's raw resource_type/format by CloudinaryService.getResource
+  // at verification time (image|video|gif) — never trusted from the client.
+  @Column({ type: 'enum', enum: MediaResourceType })
+  resourceType: MediaResourceType;
 
   @Column({ type: 'int', nullable: true })
   width: number | null;
@@ -36,6 +35,12 @@ export class Media extends CoreEntity {
 
   @Column({ type: 'varchar', nullable: true })
   format: string | null;
+
+  // A validated, allow-listed non-destructive edit (crop/angle/brightness/contrast/filter).
+  // The original asset at `publicId` is never mutated — this is applied at delivery time by
+  // buildMediaDeliveryUrl (common/cloudinary/media-url.util.ts).
+  @Column({ type: 'jsonb', nullable: true })
+  editSpec: EditSpec | null;
 
   @Column({ nullable: true })
   postId: string;

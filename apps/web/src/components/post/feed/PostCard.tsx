@@ -70,7 +70,11 @@ export default function PostCard({ post }: PostCardProps) {
             )}
             {/* Media Grid */}
             {post.media && post.media.length > 0 && (
-              <MediaGrid media={post.media} />
+              <MediaGrid
+                media={post.media}
+                postId={post.id}
+                isOwner={post.author.id === user.id}
+              />
             )}{" "}
           </div>
         </>

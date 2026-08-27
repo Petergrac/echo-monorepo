@@ -3,50 +3,40 @@ import {
   Inject,
   Injectable,
   InternalServerErrorException,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   v2 as Cloudinary,
   UploadApiErrorResponse,
   UploadApiResponse,
 } from 'cloudinary';
-
-// Proper type definitions
-interface CloudinaryUploader {
-  upload_stream: (
-    options: any,
-    callback?: (
-      error?: UploadApiErrorResponse,
-      result?: UploadApiResponse,
-    ) => void,
-  ) => {
-    end: (buffer: Buffer) => void;
-  };
-  destroy: (
-    publicId: string,
-    options: { resource_type?: string },
-    callback?: (error: any, result: any) => void,
-  ) => void;
-}
+import { MediaMeta, MediaResourceType } from '@echo/shared';
 
 interface CloudinaryDeleteResponse {
   result: string;
 }
 
-interface TypedCloudinary {
-  uploader: CloudinaryUploader;
+interface CloudinaryResourceResponse {
+  public_id: string;
+  secure_url: string;
+  resource_type: string;
+  format: string;
+  width?: number;
+  height?: number;
+  duration?: number;
+  bytes: number;
 }
 
 @Injectable()
 export class CloudinaryService {
-  private readonly cloudinary: TypedCloudinary;
+  constructor(
+    @Inject('CLOUDINARY') private readonly cloudinary: typeof Cloudinary,
+  ) {}
 
-  constructor(@Inject('CLOUDINARY') cloudinary: typeof Cloudinary) {
-    this.cloudinary = cloudinary;
-  }
   /**
-   * TODO ==================== UPLOAD USER AVATAR IMAGE ============
-   * @param file
-   * @returns
+   * Server-proxied avatar upload — kept as-is. Small, always paired with a synchronous
+   * profile update, and already applies a server-side face-crop transform, so there's
+   * no benefit to moving it to the signed direct-upload flow.
    */
   async uploadImage(file: Express.Multer.File): Promise<UploadApiResponse> {
     if (!file) {
@@ -86,11 +76,7 @@ export class CloudinaryService {
         .end(file.buffer);
     });
   }
-  /**
-   * TODO========================== DELETE THE IMAGE UPON USER CHANGE OR ACCOUNT DELETION ====
-   * @param publicId
-   * @returns
-   */
+
   async deleteFile(
     publicId: string,
     resource_type: string,
@@ -112,6 +98,7 @@ export class CloudinaryService {
           }
           if (result.result === 'already deleted') {
             resolve(result);
+            return;
           }
           if (result.result !== 'ok') {
             reject(
@@ -133,51 +120,79 @@ export class CloudinaryService {
     return matches ? matches[1] : imageUrl;
   }
 
-  /**
-   * TODO ========================== UPLOAD MEDIA FILES FOR ECHO =============
-   * @param file
-   * @returns
-   */
-  async uploadFile(file: Express.Multer.File) {
-    if (!file) {
-      throw new BadRequestException('No file provided');
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      throw new BadRequestException('File too large for Cloudinary');
-    }
+  /** Signs a direct-to-Cloudinary upload. Only the params Cloudinary actually receives
+   * at upload time may be included — the SDK requires an exact match between the signed
+   * params and the upload request. */
+  signUpload(params: { folder: string; publicId: string; timestamp: number }): {
+    signature: string;
+  } {
+    const signature = this.cloudinary.utils.api_sign_request(
+      {
+        folder: params.folder,
+        public_id: params.publicId,
+        timestamp: params.timestamp,
+      },
+      this.cloudinary.config().api_secret!,
+    );
+    return { signature };
+  }
 
-    return new Promise<UploadApiResponse>((resolve, reject) => {
-      this.cloudinary.uploader
-        .upload_stream(
-          {
-            folder: 'echo_media',
-            resource_type: 'auto',
-          },
-          (error?: UploadApiErrorResponse, result?: UploadApiResponse) => {
-            if (error) {
-              const err = new Error(
-                `Cloudinary upload failed: ${error.message}`,
-              );
-              (err as any).http_code = error.http_code;
-              reject(
-                new BadRequestException(
-                  'Cloudinary upload failed: No response from server',
-                ),
-              );
-              return;
-            }
-            if (!result) {
-              reject(
-                new BadRequestException(
-                  'Cloudinary upload failed: No response from server',
-                ),
-              );
-              return;
-            }
-            resolve(result);
-          },
-        )
-        .end(file.buffer);
-    });
+  /**
+   * Reads the authoritative asset metadata back from Cloudinary by public_id. This is
+   * the server's proof that an upload actually happened and actually belongs to the
+   * caller (public_id is server-assigned at sign time, so a mismatched prefix means the
+   * asset wasn't the one this caller was authorized to upload to). Never trust
+   * client-supplied url/width/height/format — read them from here (MEDIA-4).
+   */
+  async getResource(
+    publicId: string,
+    expectedFolderPrefix: string,
+  ): Promise<MediaMeta> {
+    let result: CloudinaryResourceResponse;
+    try {
+      result = (await this.cloudinary.api.resource(publicId, {
+        resource_type: 'auto',
+      })) as CloudinaryResourceResponse;
+    } catch {
+      throw new NotFoundException('Uploaded asset not found or not verifiable');
+    }
+    if (!result?.public_id?.startsWith(expectedFolderPrefix)) {
+      throw new NotFoundException('Uploaded asset not found or not verifiable');
+    }
+    return {
+      url: result.secure_url,
+      publicId: result.public_id,
+      resourceType: this.mapResourceType(result.resource_type, result.format),
+      width: result.width,
+      height: result.height,
+      duration: result.duration,
+      bytes: result.bytes,
+      format: result.format,
+    };
+  }
+
+  async verifyMediaBatch(
+    publicIds: string[],
+    expectedFolderPrefix: string,
+  ): Promise<MediaMeta[]> {
+    return Promise.all(
+      publicIds.map((id) => this.getResource(id, expectedFolderPrefix)),
+    );
+  }
+
+  private mapResourceType(
+    resourceType: string,
+    format: string,
+  ): MediaResourceType {
+    if (resourceType === 'image' && format === 'gif') {
+      return MediaResourceType.GIF;
+    }
+    if (resourceType === 'image') {
+      return MediaResourceType.IMAGE;
+    }
+    if (resourceType === 'video') {
+      return MediaResourceType.VIDEO;
+    }
+    throw new BadRequestException('Unsupported media type');
   }
 }

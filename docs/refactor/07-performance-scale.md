@@ -38,13 +38,41 @@ OPT-6, OPT-7, OPT-9, OPT-10, OPT-13, OPT-14 (OPT-4/5/8/11 land in Phases 5/2).
 - [ ] Drop redundant existence checks in `createNotification` (OPT-13) — FKs + a validated
       boundary already guarantee them.
 
-## 3. Async audit logging (OPT-3)
+## 3. Audit trail — global interceptor, enqueued (OPT-3)
 
-- [ ] Replace synchronous `await auditService.createLog(...)` on hot paths with an **event** (Nest
-      `EventEmitter`) or an `audit` queue job. A worker **bulk-inserts** audit rows. The user's
-      request never waits on an audit write.
-- [ ] Keep audit **reliable** for security-relevant actions: enqueue inside/after the same
-      transaction (outbox-style) so a committed action always yields an audit record.
+Replace the ~20 scattered, synchronous `await auditService.createLog(...)` calls with **one global
+`AuditTrailInterceptor`** (we have a proven reference implementation to adapt). The interceptor
+auto-captures every mutating request; nothing is logged by hand in a service again.
+
+- [ ] **Adopt the reference `AuditTrailInterceptor`** (register global): it intercepts
+      POST/PUT/PATCH/DELETE, resolves `requestId`/correlation id, `actorType`
+      (USER/API_KEY/ANONYMOUS/SYSTEM), `resource`, `resourceId`, `ip`, `userAgent`, and logs on
+      **both** success (`tap`) and failure (`catchError` → status, `errorCode`, `errorMessage`,
+      then rethrow), with `durationMs`, `statusCode`, `severity`, `outcome`. Logs **`bodyKeys`,
+      not body values** (no secret leakage).
+- [ ] **Rewrite `inferResource`/`inferAction` for Echo's routes** (posts, replies, likes,
+      bookmarks, reposts, follows, messages, conversations, users, auth, admin) — the reference's
+      maps are its own domain (api-keys/mpesa/payments).
+- [ ] **`createLog` enqueues, doesn't write inline.** The interceptor's `void createLog(...)`
+      stays, but `AuditLogService.createLog` pushes to the **BullMQ `audit` queue**; a worker
+      **bulk-inserts**. This is what takes audit fully off the request path (the reference still
+      writes one row per request inline — Echo shouldn't).
+- [ ] **`@Audit()` decorator override** for semantic/toggle actions the generic inference can't
+      name (LIKE vs UNLIKE, FOLLOW vs UNFOLLOW): the decorator declares `{ resource, action }` or
+      an `action(res)` resolver that reads the handler's `{ status }` response. Auto-inference is
+      the default; the decorator is the precision escape hatch.
+- [ ] **Expand the `AuditLog` entity** with the richer columns (`requestId`, `actorType`,
+      `httpMethod`, `path`, `resourceId`, `statusCode`, `success`, `severity`, `outcome`,
+      `durationMs`, `errorCode`, `errorMessage`, `occurredAt`) — trivial under `synchronize:true`.
+      Index `(createdAt)`, `(userId, createdAt)`, `(action)` for the admin viewer's filters.
+- [ ] **Redaction allow/deny list** so no reset/verify tokens or secrets land in `metadata`
+      (params/query are logged — scrub sensitive keys).
+- [ ] **Delete** every manual `auditService.createLog(...)` from services (posts, engagement,
+      admin, auth). Admin actions (ban/role/delete) are still audited — now automatically, with
+      the acting admin as actor.
+- [ ] **Reliability nuance:** the interceptor fires after the handler resolves (post-commit) —
+      correct for ~all audit. For the few must-never-lose security actions, use the transactional
+      **outbox** (§6.1) instead so the record can't be lost on a crash between commit and enqueue.
 
 ## 4. View-count buffering (OPT-4, shared with Phase 5)
 

@@ -7,9 +7,11 @@ import MediaViewer from "./MediaViewer";
 
 interface MediaGridProps {
   media: Media[];
+  postId?: string;
+  isOwner?: boolean;
 }
 
-export default function MediaGrid({ media }: MediaGridProps) {
+export default function MediaGrid({ media, postId, isOwner }: MediaGridProps) {
   const [expanded, setExpanded] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -36,16 +38,25 @@ export default function MediaGrid({ media }: MediaGridProps) {
         {visibleMedia.map((item, index) => {
           const realIndex = expanded ? index : index;
 
-          let layoutClass = "aspect-square";
-          if (media.length === 1) layoutClass = "aspect-video";
-          if (media.length === 3 && index === 0) layoutClass = "row-span-2";
-          if (media.length === 5 && index === 4)
-            layoutClass = "col-span-2 aspect-video";
+          const aspectRatio =
+            item.width && item.height ? item.width / item.height : undefined;
+
+          // Grid-position spans are layout-slot decisions, independent of aspect ratio.
+          let layoutClass = "";
+          if (media.length === 3 && index === 0) layoutClass += " row-span-2";
+          if (media.length === 5 && index === 4) layoutClass += " col-span-2";
+
+          // Fall back to the size heuristic only when real dimensions aren't known yet.
+          if (!aspectRatio) {
+            if (media.length === 1) layoutClass += " aspect-video";
+            else layoutClass += " aspect-square";
+          }
 
           return (
             <div
               key={item.id}
               className={`relative cursor-pointer ${layoutClass}`}
+              style={aspectRatio ? { aspectRatio } : undefined}
               onClick={() => handleOpenViewer(realIndex)}
             >
               <MediaItem media={item} />
@@ -79,7 +90,12 @@ export default function MediaGrid({ media }: MediaGridProps) {
           >
             ✕
           </button>
-          <MediaViewer media={media} startIndex={activeIndex} />
+          <MediaViewer
+            media={media}
+            startIndex={activeIndex}
+            postId={postId}
+            isOwner={isOwner}
+          />
         </div>
       )}
     </>

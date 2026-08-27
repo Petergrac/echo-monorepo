@@ -9,9 +9,7 @@ import {
   Post,
   Query,
   Req,
-  UploadedFiles,
   UseGuards,
-  UseInterceptors,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -22,14 +20,11 @@ import {
   ApiBody,
   ApiParam,
   ApiQuery,
-  ApiConsumes,
 } from '@nestjs/swagger';
 import { EngagementService } from '../services/engagement.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import type { Request } from 'express';
 import { CreateReplyDto, UpdateReplyDto } from '../dto/create-reply.dto';
-import { FilesInterceptor } from '@nestjs/platform-express';
-import { FileValidationPipe } from '../pipes/file-validation.pipe';
 import { CreateRepostDto } from '../dto/create-repost.dto';
 import { PostResponseDto } from '../dto/post-response.dto';
 import { ReplyResponseDto } from '../dto/reply-response.dto';
@@ -268,38 +263,12 @@ export class EngagementController {
     description: 'Post UUID',
     example: '123e4567-e89b-12d3-a456-426614174000',
   })
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        content: {
-          type: 'string',
-          description: 'Reply content (max 280 characters)',
-          example: 'Great post!',
-          maxLength: 280,
-        },
-        parentReplyId: {
-          type: 'string',
-          description: 'Parent reply ID if replying to another reply',
-          example: '123e4567-e89b-12d3-a456-426614174001',
-        },
-        media: {
-          type: 'string',
-          format: 'binary',
-          description: 'Media file to upload (image, video, gif)',
-        },
-      },
-    },
-  })
-  @UseInterceptors(FilesInterceptor('media', 1))
   @Post('posts/:id/reply')
   async createReply(
     @Req()
     req: Request,
     @Body() dto: CreateReplyDto,
     @Param('id', new ParseUUIDPipe()) postId: string,
-    @UploadedFiles(FileValidationPipe) files: Express.Multer.File[],
   ) {
     const userId = (req.user as { userId: string }).userId;
     const ip = req.ip;
@@ -308,7 +277,6 @@ export class EngagementController {
       postId,
       userId,
       dto,
-      files,
       ip,
       userAgent,
     );
@@ -345,31 +313,6 @@ export class EngagementController {
     description: 'Reply UUID',
     example: '123e4567-e89b-12d3-a456-426614174001',
   })
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        content: {
-          type: 'string',
-          description: 'Updated reply content (max 280 characters)',
-          example: 'Updated reply text',
-          maxLength: 280,
-        },
-        parentReplyId: {
-          type: 'string',
-          description: 'Parent reply ID if replying to another reply',
-          example: '123e4567-e89b-12d3-a456-426614174002',
-        },
-        media: {
-          type: 'string',
-          format: 'binary',
-          description: 'Media file to upload (image, video, gif)',
-        },
-      },
-    },
-  })
-  @UseInterceptors(FilesInterceptor('media', 1))
   @Patch('posts/:id/:replyId')
   async patchReply(
     @Req()
@@ -377,7 +320,6 @@ export class EngagementController {
     @Body() dto: UpdateReplyDto,
     @Param('id', new ParseUUIDPipe()) postId: string,
     @Param('replyId', new ParseUUIDPipe()) replyId: string,
-    @UploadedFiles(FileValidationPipe) files: Express.Multer.File[],
   ) {
     const userId = (req.user as { userId: string }).userId;
     const ip = req.ip;
@@ -387,7 +329,6 @@ export class EngagementController {
       userId,
       dto,
       replyId,
-      files,
       ip,
       userAgent,
     );

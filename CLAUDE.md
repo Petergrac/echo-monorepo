@@ -225,6 +225,11 @@ The app **must run as N interchangeable instances** behind a load balancer.
 - Every controller method that can be paginated accepts a cursor, returns a typed
   `Paginated<T>` from `@echo/shared`, and clamps `limit`.
 - No business logic in gateways — they validate, call a service, and emit typed events.
+- **Audit is automatic, not hand-written.** A single global `AuditTrailInterceptor` captures every
+  mutating request (success and failure) and **enqueues** the record (BullMQ → bulk insert). Do
+  not sprinkle `auditService.createLog(...)` through services; use the `@Audit()` decorator only
+  to name a semantic action the generic inference can't (LIKE vs UNLIKE). Never log body values
+  (log `bodyKeys`); redact tokens/secrets.
 
 ## 10. Frontend conventions (Next.js) — BFF, not a thin client
 
@@ -275,6 +280,10 @@ See [`docs/refactor/06-web-bff-server-components.md`](docs/refactor/06-web-bff-s
 - Never trust client-supplied identity/ownership/URLs; the server re-verifies.
 - Secrets only via env/`ConfigService`. No secrets, no internal IPs in source.
 - Rate limiting (Arcjet/Throttler) stays on; new endpoints declare their limits.
+- **Least privilege at privileged boundaries.** Moderators ≠ admins — permissions are granular,
+  not one all-or-nothing guard. Admin/list query params are **validated DTOs** with an
+  **allow-list** for sortable columns (never interpolate `sortBy` into SQL). The edge middleware
+  role gate is UX only; the backend guard is the authority.
 
 ---
 

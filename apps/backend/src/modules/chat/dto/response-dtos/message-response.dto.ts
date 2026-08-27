@@ -29,6 +29,8 @@ class MediaInfo {
   duration: number;
   @Expose()
   bytes: number;
+  @Expose()
+  format: string;
 }
 
 export class ReactionDto implements ReactionContract {

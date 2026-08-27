@@ -11,8 +11,11 @@ import VisibilitySelect from "./VisibilitySelect";
 import ToolbarActions from "./ToolbarActions";
 import UserAvatar from "../../profile/UserAvatar";
 import api from "@/lib/api/axios";
+import { uploadMediaFile } from "@/lib/upload/uploadMedia";
+import MediaEditor from "../media-edit/MediaEditor";
 import { toast } from "sonner";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { EditSpec } from "@echo/shared";
 
 type VisibilitySetting = "public" | "followers" | "private";
 type feedTypeType = "forYou" | "following";
@@ -23,33 +26,56 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [visibilitySetting, setVisibilitySetting] =
     useState<VisibilitySetting>("public");
+  const [editSpecs, setEditSpecs] = useState<Map<File, EditSpec>>(new Map());
+  const [editingFile, setEditingFile] = useState<File | null>(null);
+  const [editingFileUrl, setEditingFileUrl] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const queryClient = useQueryClient();
 
+  const openEditor = (file: File) => {
+    setEditingFile(file);
+    setEditingFileUrl(URL.createObjectURL(file));
+  };
+
+  const closeEditor = () => {
+    if (editingFileUrl) URL.revokeObjectURL(editingFileUrl);
+    setEditingFile(null);
+    setEditingFileUrl(null);
+  };
+
+  const saveEdit = (spec: EditSpec) => {
+    if (editingFile) {
+      setEditSpecs((prev) => new Map(prev).set(editingFile, spec));
+    }
+    closeEditor();
+  };
+
   const postMutation = useMutation({
     mutationFn: async () => {
-      const formData = new FormData();
-      //* 1. Append text fields
-      formData.append("content", tweetContent);
-      formData.append("visibility", visibilitySetting);
-
-      //* 2. Append files individually under the SAME key 'media'
-      if (files) {
-        Array.from(files).forEach((file) => {
-          formData.append("media", file);
-        });
-      }
       setIsUploading(true);
-      await api.post(`posts/`, formData, {
-        headers: {
-          "Content-Type": "multipart/form-data",
-        },
-        onUploadProgress: (progressEvent) => {
-          const progress = progressEvent.total
-            ? Math.round((progressEvent.loaded * 100) / progressEvent.total)
-            : 0;
-          setUploadProgress(progress);
-        },
+      //* 1. Upload each file directly to Cloudinary (bytes never touch our backend)
+      const fileArray = files ? Array.from(files) : [];
+      const fileProgress = new Array(fileArray.length).fill(0);
+      const updateProgress = (index: number, percent: number) => {
+        fileProgress[index] = percent;
+        const total = fileProgress.reduce((sum, p) => sum + p, 0);
+        setUploadProgress(Math.round(total / fileArray.length));
+      };
+      const uploaded = await Promise.all(
+        fileArray.map((file, index) =>
+          uploadMediaFile("post", file, (percent) => updateProgress(index, percent)),
+        ),
+      );
+
+      //* 2. Send the post as plain JSON — only the verified publicIds (+ any edit spec
+      //*    attached in the composer), not the bytes
+      await api.post(`posts/`, {
+        content: tweetContent,
+        visibility: visibilitySetting,
+        media: uploaded.map((u, index) => ({
+          publicId: u.publicId,
+          editSpec: editSpecs.get(fileArray[index]),
+        })),
       });
     },
     onSuccess: () => {
@@ -59,6 +85,7 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
       });
       toast.success("Tweet posted successfully!");
       setFiles(null);
+      setEditSpecs(new Map());
       setVisibilitySetting("public");
     },
     onSettled: () => {
@@ -137,7 +164,22 @@ const TweetComposer = ({ feedType }: { feedType: feedTypeType }) => {
 
           {/*//? File Preview (when files are selected) */}
           {files && files.length > 0 && (
-            <FilePreview files={files} setFiles={setFiles} />
+            <FilePreview
+              files={files}
+              setFiles={setFiles}
+              onEditFile={openEditor}
+              hasEdit={(file) => editSpecs.has(file)}
+            />
+          )}
+
+          {editingFile && editingFileUrl && (
+            <MediaEditor
+              open
+              imageUrl={editingFileUrl}
+              initialSpec={editSpecs.get(editingFile)}
+              onSave={saveEdit}
+              onClose={closeEditor}
+            />
           )}
 
           {/*//? Reply Settings and Character Counter */}

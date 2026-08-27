@@ -1,0 +1,89 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'crypto';
+import {
+  SignUploadRequest,
+  SignUploadResponse,
+  UploadKind,
+} from '@echo/shared';
+import { CloudinaryService } from '../../../common/cloudinary/cloudinary.service';
+
+interface KindLimits {
+  maxBytes: number;
+  allowedMimeTypes: string[];
+}
+
+const LIMITS: Record<UploadKind, KindLimits> = {
+  post: {
+    maxBytes: 30 * 1024 * 1024,
+    allowedMimeTypes: [
+      'image/jpeg',
+      'image/png',
+      'image/gif',
+      'image/webp',
+      'video/mp4',
+      'video/quicktime',
+      'video/webm',
+    ],
+  },
+  chat: {
+    maxBytes: 30 * 1024 * 1024,
+    allowedMimeTypes: [
+      'image/jpeg',
+      'image/png',
+      'image/gif',
+      'image/webp',
+      'video/mp4',
+      'video/quicktime',
+      'video/webm',
+      'audio/mp3',
+      'audio/mpeg',
+    ],
+  },
+};
+
+@Injectable()
+export class UploadsService {
+  constructor(
+    private readonly cloudinary: CloudinaryService,
+    private readonly config: ConfigService,
+  ) {}
+
+  sign(userId: string, dto: SignUploadRequest): SignUploadResponse {
+    const limits = LIMITS[dto.kind];
+    if (!limits.allowedMimeTypes.includes(dto.contentType)) {
+      throw new BadRequestException(
+        `Unsupported content type for ${dto.kind} upload: ${dto.contentType}`,
+      );
+    }
+    if (dto.bytes > limits.maxBytes) {
+      throw new BadRequestException(
+        `File too large — max ${limits.maxBytes} bytes for ${dto.kind} uploads`,
+      );
+    }
+
+    const folder = `echo/${dto.kind}s/${userId}`;
+    const publicId = `${folder}/${randomUUID()}`;
+    const timestamp = Math.round(Date.now() / 1000);
+
+    const { signature } = this.cloudinary.signUpload({
+      folder,
+      publicId,
+      timestamp,
+    });
+
+    const cloudName = this.config.get<string>('CLOUDINARY_CLOUD_NAME')!;
+
+    return {
+      cloudName,
+      apiKey: this.config.get<string>('CLOUDINARY_API_KEY')!,
+      timestamp,
+      signature,
+      folder,
+      publicId,
+      resourceType: 'auto',
+      maxBytes: limits.maxBytes,
+      uploadUrl: `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`,
+    };
+  }
+}

@@ -25,6 +25,8 @@ import type { Cache } from 'cache-manager';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { PostStatusService } from './post-status.service';
 import { buildPageMeta } from '../../../common/pagination/build-page-meta';
+import { EditSpec, MediaMeta } from '@echo/shared';
+import { MediaResponseDto } from '../dto/media-response.dto';
 
 @Injectable()
 export class PostsService {
@@ -50,7 +52,6 @@ export class PostsService {
   async createPost(
     userId: string,
     cdto: CreatePostDto,
-    files?: Express.Multer.File[],
     ip?: string,
     userAgent?: string,
   ) {
@@ -58,25 +59,18 @@ export class PostsService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
-    let uploadedResponse: {
-      url: string;
-      resourceType: string;
-      publicId: string;
-    }[] = [];
+    let verifiedMedia: MediaMeta[] = [];
+    const editSpecByPublicId = new Map(
+      (cdto.media ?? []).map((m) => [m.publicId, m.editSpec ?? null]),
+    );
 
     try {
-      //* 1. Upload files to Cloudinary in parallel for better performance
-      if (files && files.length > 0) {
-        const uploadPromises = files.map((file) =>
-          this.cloudinary.uploadFile(file),
+      //* 1. Verify direct-uploaded media against Cloudinary (never trust client metadata)
+      if (cdto.media && cdto.media.length > 0) {
+        verifiedMedia = await this.cloudinary.verifyMediaBatch(
+          cdto.media.map((m) => m.publicId),
+          `echo/posts/${userId}`,
         );
-        const uploadResults = await Promise.all(uploadPromises);
-
-        uploadedResponse = uploadResults.map((result) => ({
-          url: result.secure_url || result.url,
-          resourceType: result.resource_type,
-          publicId: result.public_id,
-        }));
       }
 
       //* 2. Create and save post
@@ -84,16 +78,24 @@ export class PostsService {
         content: cdto.content,
         visibility: cdto.visibility,
         author: { id: userId },
-        mediaCount: uploadedResponse.length,
+        mediaCount: verifiedMedia.length,
       });
       const savedPost = await queryRunner.manager.save(Post, post);
       //* 3. Save media entities if files exist
-      if (uploadedResponse.length > 0) {
-        const mediaEntities = uploadedResponse.map((media) =>
+      if (verifiedMedia.length > 0) {
+        const mediaEntities = verifiedMedia.map((media) =>
           this.mediaRepo.create({
             mediaUrl: media.url,
             publicId: media.publicId,
             resourceType: media.resourceType,
+            width: media.width ?? null,
+            height: media.height ?? null,
+            durationMs: media.duration
+              ? Math.round(media.duration * 1000)
+              : null,
+            bytes: media.bytes ?? null,
+            format: media.format ?? null,
+            editSpec: editSpecByPublicId.get(media.publicId) ?? null,
             post: { id: savedPost.id },
           }),
         );
@@ -130,7 +132,7 @@ export class PostsService {
         userId,
         ip,
         userAgent,
-        metadata: { postId: savedPost.id, mediaCount: uploadedResponse.length },
+        metadata: { postId: savedPost.id, mediaCount: verifiedMedia.length },
       });
       //todo =========== find all users that follow this author and send notification
       const followers = await this.followRepo.find({
@@ -165,10 +167,10 @@ export class PostsService {
     } catch (error) {
       await queryRunner.rollbackTransaction();
 
-      //* 7. Cleanup uploaded files if transaction fails
-      if (uploadedResponse.length > 0) {
+      //* 7. Cleanup verified-but-orphaned assets if the DB transaction failed
+      if (verifiedMedia.length > 0) {
         await Promise.allSettled(
-          uploadedResponse.map((m) =>
+          verifiedMedia.map((m) =>
             this.cloudinary.deleteFile(m.publicId, m.resourceType),
           ),
         );
@@ -246,7 +248,6 @@ export class PostsService {
     postId: string,
     userId: string,
     udto: UpdatePostDto,
-    files?: Express.Multer.File[],
     ip?: string,
     userAgent?: string,
   ) {
@@ -256,24 +257,39 @@ export class PostsService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
+    let verifiedMedia: MediaMeta[] = [];
+
     try {
-      //* 2. Handle media updates if files provided
+      //* 2. Handle media updates if new media provided
       let mediaUpdates: Media[] = [];
-      if (files && files.length > 0) {
+      if (udto.media && udto.media.length > 0) {
+        const editSpecByPublicId = new Map(
+          udto.media.map((m) => [m.publicId, m.editSpec ?? null]),
+        );
+
+        //* Verify direct-uploaded media against Cloudinary first — don't delete the
+        //* existing media until we know the replacement is legitimate.
+        verifiedMedia = await this.cloudinary.verifyMediaBatch(
+          udto.media.map((m) => m.publicId),
+          `echo/posts/${userId}`,
+        );
+
         //* Delete existing media
         await this.deletePostMedia(postId);
 
-        //* Upload new media
-        const uploadPromises = files.map((file) =>
-          this.cloudinary.uploadFile(file),
-        );
-        const uploadResults = await Promise.all(uploadPromises);
-
-        const uploadedMedia = uploadResults.map((result) =>
+        const uploadedMedia = verifiedMedia.map((media) =>
           this.mediaRepo.create({
-            mediaUrl: result.secure_url || result.url,
-            publicId: result.public_id,
-            resourceType: result.resource_type,
+            mediaUrl: media.url,
+            publicId: media.publicId,
+            resourceType: media.resourceType,
+            width: media.width ?? null,
+            height: media.height ?? null,
+            durationMs: media.duration
+              ? Math.round(media.duration * 1000)
+              : null,
+            bytes: media.bytes ?? null,
+            format: media.format ?? null,
+            editSpec: editSpecByPublicId.get(media.publicId) ?? null,
             post: { id: postId },
           }),
         );
@@ -284,7 +300,7 @@ export class PostsService {
       await queryRunner.manager.update(Post, postId, {
         content: udto.content ?? post.content,
         visibility: udto.visibility ?? post.visibility,
-        mediaCount: files ? mediaUpdates.length : post.mediaCount,
+        mediaCount: udto.media ? mediaUpdates.length : post.mediaCount,
       });
 
       //* 3.1. Extract new hashtags and mentions if content changed
@@ -329,10 +345,45 @@ export class PostsService {
       };
     } catch (error) {
       await queryRunner.rollbackTransaction();
+
+      //* Cleanup verified-but-orphaned assets if the DB transaction failed
+      if (verifiedMedia.length > 0) {
+        await Promise.allSettled(
+          verifiedMedia.map((m) =>
+            this.cloudinary.deleteFile(m.publicId, m.resourceType),
+          ),
+        );
+      }
       throw error;
     } finally {
       await queryRunner.release();
     }
+  }
+
+  //TODO ==================== UPDATE MEDIA EDIT SPEC ====================
+  async updateMediaEditSpec(
+    postId: string,
+    mediaId: string,
+    userId: string,
+    editSpec: EditSpec | null,
+  ) {
+    //* 1. Verify post ownership
+    await this.checkPostPermissions(postId, userId);
+
+    //* 2. Confirm the media row actually belongs to this post
+    const media = await this.mediaRepo.findOne({
+      where: { id: mediaId, post: { id: postId } },
+    });
+    if (!media) throw new NotFoundException('Media not found');
+
+    //* 3. editSpec is already schema-validated at the DTO boundary (bounded
+    //*    numbers + closed filter enum) — safe to persist directly.
+    await this.mediaRepo.update(mediaId, { editSpec });
+
+    const updated = await this.mediaRepo.findOneBy({ id: mediaId });
+    return plainToInstance(MediaResponseDto, updated, {
+      excludeExtraneousValues: true,
+    });
   }
 
   //TODO ==================== DELETE POST ====================

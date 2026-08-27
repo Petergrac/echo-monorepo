@@ -18,6 +18,7 @@ import { CacheableMemory } from 'cacheable';
 import { ChatModule } from './modules/chat/chat.module';
 import { SearchModule } from './modules/search/search.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { UploadsModule } from './modules/uploads/uploads.module';
 import { SentryGlobalFilter, SentryModule } from '@sentry/nestjs/setup';
 
 @Module({
@@ -88,6 +89,7 @@ import { SentryGlobalFilter, SentryModule } from '@sentry/nestjs/setup';
     ChatModule,
     SearchModule,
     AdminModule,
+    UploadsModule,
   ],
   providers: [
     {

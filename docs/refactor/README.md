@@ -19,6 +19,8 @@ It is governed by [`/CLAUDE.md`](../../CLAUDE.md). Read that first.
 | WebSocket auth | **Short-lived, single-use ticket** minted server-side; the JWT never reaches client JS |
 | Background work | **BullMQ** on Redis: notification fan-out, audit logging, view-count flush run off the request path |
 | Image editing | Non-destructive Cloudinary transforms (crop / rotate / adjust); original always preserved |
+| Audit trail | One global **`AuditTrailInterceptor`** auto-captures mutating requests (success + failure), **enqueued** to BullMQ; `@Audit()` decorator for semantic actions. No scattered manual `createLog`. NestJS Observe is **not** used |
+| Admin | Production-grade: harden the existing admin **backend** (RBAC, fix SQL-injection/`sortBy`, delete↔restore, metrics) and build the admin **frontend** + audit viewer |
 | Redis client | Single **`ioredis` `RedisModule`** for cache, presence, WS tickets, view buffers, BullMQ, socket adapter; drop the per-instance in-memory cache tier |
 | Containerization | **Docker Compose** — postgres/redis/mailhog in dev; full stack + LB + **≥2 backend replicas** to actually test multi-instance |
 
@@ -50,8 +52,9 @@ Phases are ordered by dependency. Do them top-to-bottom.
 | 4 | [Real-time & multi-instance](04-realtime-scale.md) | Redis adapter, Redis presence, big-media messaging, CORS | 1,2 |
 | 5 | [Posts, feed & missing features](05-posts-feed-features.md) | update-post e2e, keyset pagination, feed correctness, view-count batching | 2,3 |
 | 6 | [Web BFF & Server Components](06-web-bff-server-components.md) | server-component rendering, cookie-forwarding BFF, edge middleware, single-flight refresh, **WS ticket auth** | 1,3,5 |
-| 7 | [Performance & Scale](07-performance-scale.md) | job queue (BullMQ), async notification fan-out, async audit, caching redesign, hot-path optimization | 2,5 |
-| 8 | [Cleanup, correctness & hardening](08-cleanup-hardening.md) | dead code, security, config, dependency hygiene, tests | all |
+| 7 | [Performance & Scale](07-performance-scale.md) | job queue (BullMQ), async notification fan-out, **audit-trail interceptor**, caching redesign, hot-path optimization | 2,5 |
+| 8 | [Admin (production-grade)](08-admin.md) | harden the admin **backend** (RBAC, SQL-injection, delete/restore, metrics) + build the admin **UI** & audit viewer | 6,7 |
+| 9 | [Cleanup, correctness & hardening](09-cleanup-hardening.md) | dead code, security, config, dependency hygiene, tests | all |
 
 Cross-cutting references:
 - **[ERROR-CATALOG.md](ERROR-CATALOG.md)** — every concrete logical error / dead-code item found
@@ -72,11 +75,12 @@ Each phase doc uses task checkboxes:
 | 0 Monorepo foundation | `[x]` |
 | 1 Shared contract | `[x]` |
 | 2 Database rewrite | `[x]` |
-| 3 Media uploads | `[ ]` |
+| 3 Media uploads | `[x]` (core signed-upload rework + non-destructive image editing MVP done; "apply permanently" and reply/video editing intentionally out of scope) |
 | 4 Real-time & scale | `[ ]` |
 | 5 Posts, feed & features | `[ ]` |
 | 6 Web BFF & Server Components | `[ ]` |
 | 7 Performance & Scale | `[ ]` |
-| 8 Cleanup & hardening | `[ ]` |
+| 8 Admin (production-grade) | `[ ]` |
+| 9 Cleanup & hardening | `[ ]` |
 
 Update this table as phases complete.

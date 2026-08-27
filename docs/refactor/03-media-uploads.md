@@ -40,38 +40,47 @@ server the source of truth and closes MEDIA-4.
 
 ## Tasks — backend
 
-- [ ] **Signing endpoint** (`common/cloudinary` or a new `uploads` module):
+- [x] **Signing endpoint** (`common/cloudinary` or a new `uploads` module):
       `POST /v1/uploads/sign` (auth required). Input validated by an `@echo/shared` zod schema
       (`kind`, `contentType`, `bytes`). Enforce allowed types & max size **here** (single
       chokepoint). Return the signed params + the `public_id` prefix/folder per `kind`.
-- [ ] **Verification helper** in `CloudinaryService`: `getResource(publicId, resourceType)` →
+- [x] **Verification helper** in `CloudinaryService`: `getResource(publicId, resourceType)` →
       returns authoritative `MediaMeta`. Confirm folder/ownership prefix.
-- [ ] **Rework `posts.service.createPost`/`updatePost`:** accept `media: { publicId }[]`
+- [x] **Rework `posts.service.createPost`/`updatePost`:** accept `media: { publicId }[]`
       instead of `Express.Multer.File[]`. For each, verify with Cloudinary, then persist a
       `media` row incl. `width/height/bytes/format/durationMs`. Keep the transaction +
       cleanup-on-failure pattern (delete verified-but-orphaned assets on rollback).
-- [ ] **Rework `message.service.sendMessage`:** drop the `file` param and the `FileInterceptor`
+- [x] **Rework `message.service.sendMessage`:** drop the `file` param and the `FileInterceptor`
       controller path. Accept `media: { publicId }` in `SendMessageDto`; verify + store typed
       `MediaMeta`. **Remove** the trust in client-supplied `media` (MEDIA-4).
-- [ ] **Remove server-proxy code:** `cloudinary.uploadFile` byte-streaming for posts/chat is
-      deleted (avatar may keep a server path if small, or also go direct — prefer direct).
-      Fix the dead `err` (MEDIA-5) and the double-settle in `deleteFile` (MEDIA-6) if any
-      delete code remains.
-- [ ] **Response DTOs:** `MediaResponseDto` (posts) and message `MediaMeta` expose
+- [x] **Remove server-proxy code:** `cloudinary.uploadFile` byte-streaming for posts/chat is
+      deleted (avatar keeps its server-proxied path — small, already does a face-crop transform,
+      no benefit to converting it). Fixed the double-settle in `deleteFile` (MEDIA-6) incidentally.
+      (MEDIA-5's dead `err` was inside the deleted `uploadFile` method — moot.)
+- [x] **Response DTOs:** `MediaResponseDto` (posts) and message `MediaMeta` expose
       `width/height/durationMs/bytes/format/resourceType` from `@echo/shared`.
+- [x] Replies/reposts media (`engagement.service.ts`) converted onto the same
+      verify-via-`CloudinaryService.verifyMediaBatch` pattern (was only posts/chat in the
+      original task list, but replies had the identical byte-proxy issue).
 
 ## Tasks — web
 
-- [ ] **Upload client util:** `signUpload()` → `uploadToCloudinary(file, signed, onProgress)`
+- [x] **Upload client util:** `signUpload()` → `uploadToCloudinary(file, signed, onProgress)`
       → returns `{ publicId }`. Real progress bar (the direct upload gives byte progress).
-- [ ] **Post composer (`MediaUpload.tsx`, `TweetComposer*`):** upload each file directly,
+- [x] **Post composer (`MediaUpload.tsx`, `TweetComposer*`):** upload each file directly,
       collect `publicId`s, then submit the post with those ids (no multipart to NestJS).
-- [ ] **Chat (`MessageInput.tsx`, `useChat.ts`):** for a media message, upload directly first,
-      then send the message (metadata-only) — over the same path as text (see Phase 4). This
-      removes the byte-proxy request that was timing out (WS-5) and unifies FE-4's two paths.
-- [ ] **Rendering (`MediaItem.tsx`, `MediaGrid.tsx`):** use backend `width`/`height` to set
-      the aspect ratio / reserve space (no CLS; stop hardcoding `aspect-square/aspect-video`).
-      Use a real Cloudinary transformation for the video poster (fixes MEDIA-7).
+- [x] **Chat (`MessageInput.tsx`, `useChat.ts`):** for a media message, upload directly first,
+      then send the message (metadata-only). This removes the byte-proxy request that was
+      timing out (WS-5). **FE-4's two-transport unification stays deferred to Phase 4** —
+      this pass only gets both the HTTP and socket paths onto verified metadata-only media.
+- [x] **Rendering (`MediaItem.tsx`, `MediaGrid.tsx`):** use backend `width`/`height` to set
+      the aspect ratio / reserve space (no CLS; falls back to the old heuristic only when
+      dimensions are missing). Real Cloudinary poster transform for video (fixes MEDIA-7).
+
+**Scope note:** the core signed-upload rework and the non-destructive image editing MVP below
+are both done. **Out of scope, still open:** the optional "apply permanently" flow, editing
+reply media (only post media has the edit affordance/endpoint), and video editing (the editor
+only offers itself for images — video transform chains are a different, larger surface area).
 
 ## Image editing (user-facing feature)
 
@@ -82,26 +91,30 @@ the URL; the source asset is untouched).
 
 Two complementary entry points:
 
-- [ ] **Pre-upload crop/rotate** in the composer: a lightweight client editor (e.g. a
-      crop/rotate island) lets the user frame the image *before* the direct upload. The edited
-      result is what gets uploaded (or the original + an initial transform — see below).
-- [ ] **Post-upload, non-destructive edits:** store an **edit spec** (a Cloudinary transformation
-      — `crop`, `angle`, `effect:brightness/contrast`, named filter) on the media row alongside
-      the original `publicId`. Delivery URLs apply the spec; re-editing just updates the spec.
-      The original is never mutated, so edits are reversible and cheap.
-- [ ] **Backend:** a `PATCH` on the media/post edit path accepts a **validated** transformation
-      spec (allow-list of operations/params from `@echo/shared` — never a raw client string that
-      could request arbitrary transformations). The server builds the delivery URL from the
-      stored `publicId` + validated spec and re-reads resulting `width/height` for layout.
-- [ ] **"Apply permanently" (optional):** if a user wants the edit baked in, upload the
-      transformed URL back as a **new** derived asset (Cloudinary "incoming transformation" /
-      use the transformed URL as the upload source) and repoint the media row — original can be
-      retained or cleaned up.
-- [ ] **Web:** an edit affordance on the user's own post media opens the editor; on save it sends
-      the spec (or re-uploads), and the grid re-renders from the new backend dimensions.
+- [x] **Pre-upload crop/rotate** in the composer: `MediaEditor` (in
+      `apps/web/src/components/post/media-edit/`, built on `react-easy-crop`) opens on a
+      selected file's object URL from `Carousel.tsx`'s per-file "Edit" button. The resulting
+      `EditSpec` rides along with the upload as `media[].editSpec` in the `POST /posts` body —
+      no separate upload step or local re-encode; the original file still uploads as-is.
+- [x] **Post-upload, non-destructive edits:** an **edit spec** (`EditSpec` in `@echo/shared`,
+      crop/angle/brightness/contrast/filter — every field bounded or a closed enum) is stored
+      as `Media.editSpec` (jsonb) alongside the original `publicId`. Delivery URLs are built
+      from the spec by `buildMediaDeliveryUrl` (`apps/backend/src/common/cloudinary/media-url.util.ts`);
+      re-editing just overwrites the spec. The original asset is never mutated — reversible via
+      `editSpec: null`.
+- [x] **Backend:** `PATCH /v1/posts/:postId/media/:mediaId` (`PatchMediaEditDto`, mirrors
+      `editSpecSchema`) accepts only the allow-listed spec — no raw transformation string is
+      ever accepted from the client. `MediaResponseDto` computes `mediaUrl`/`width`/`height`
+      from the stored spec at read time (crop yields exact dimensions; angle/effects are a
+      documented best-effort approximation on width/height, noted in code).
+- [ ] **"Apply permanently" (optional):** not built — deferred, no blocker (original untouched
+      either way).
+- [x] **Web:** the edit affordance lives in `MediaViewer.tsx` (post-upload, owner-only) and
+      `Carousel.tsx`/`TweetComposer.tsx` (pre-upload); saving re-renders `MediaGrid` from the
+      server's new `mediaUrl`/dimensions via query invalidation.
 
-Default MVP scope: crop, rotate/straighten, and brightness/contrast + a small filter set,
-non-destructive. Anything fancier (stickers, text overlays) is out of scope unless asked.
+MVP scope shipped: crop, rotate/straighten, brightness/contrast, and a 3-filter set
+(sepia/grayscale/vignette), non-destructive, images only.
 
 ## Acceptance criteria
 

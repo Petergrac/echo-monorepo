@@ -1,6 +1,35 @@
-import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsEnum,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PostVisibility } from '../entities/post.entity';
+import { EditSpecDto } from './edit-spec.dto';
+
+export class MediaPublicIdDto {
+  @ApiPropertyOptional({
+    description:
+      'The publicId returned by POST /uploads/sign after a direct upload',
+  })
+  @IsString()
+  publicId: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Non-destructive edit (crop/rotate/brightness/contrast/filter) applied at delivery time',
+    type: EditSpecDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EditSpecDto)
+  editSpec?: EditSpecDto;
+}
 
 export class CreatePostDto {
   @ApiPropertyOptional({
@@ -22,4 +51,16 @@ export class CreatePostDto {
   @IsEnum(PostVisibility)
   @IsOptional()
   visibility: PostVisibility;
+
+  @ApiPropertyOptional({
+    description:
+      'Media attachments — publicIds obtained from direct-to-Cloudinary uploads via POST /uploads/sign (max 5)',
+    type: [MediaPublicIdDto],
+  })
+  @IsArray()
+  @IsOptional()
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => MediaPublicIdDto)
+  media?: MediaPublicIdDto[];
 }

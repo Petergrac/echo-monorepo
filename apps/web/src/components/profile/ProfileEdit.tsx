@@ -112,7 +112,7 @@ export default function EditProfileDialog({
   return (
     <Dialog>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="max-w-[600px] p-0 overflow-hidden sm:rounded-2xl gap-0">
+      <DialogContent className="max-w-150 p-0 overflow-hidden sm:rounded-2xl gap-0">
         {/* Custom Header: Close on left, Title center-ish, Save on right */}
         <DialogHeader className="flex flex-row items-center justify-between px-4 py-2 sticky top-0 bg-background/80 backdrop-blur-md z-10">
           <div className="flex items-center gap-6">

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ConversationType, MessageStatus, MessageType } from '../enums';
+import { mediaMetaSchema } from '../upload';
 import type { UserSummary } from './user';
 
 export interface ReactionDto {
@@ -17,17 +18,14 @@ export interface ReadReceiptDto {
 /**
  * Chat attachments aren't limited to image/video/gif (unlike post media) — audio and
  * document uploads must stay renderable, so this carries the real MIME type rather than
- * the narrower `MediaResourceType` enum used by post/reply media.
+ * the narrower `MediaResourceType` enum used by post/reply media. Populated server-side
+ * only, from the verified Cloudinary resource — never from client input (see MEDIA-4).
  */
-export interface MessageMediaDto {
-  url: string;
-  publicId: string;
-  mimeType: string;
-  width?: number;
-  height?: number;
-  duration?: number;
-  bytes?: number;
-}
+export const messageMediaDtoSchema = mediaMetaSchema
+  .omit({ resourceType: true })
+  .extend({ mimeType: z.string() });
+
+export type MessageMediaDto = z.infer<typeof messageMediaDtoSchema>;
 
 export interface MessageDto {
   id: string;
@@ -78,17 +76,7 @@ export const sendMessageSchema = z.object({
   content: z.string(),
   type: z.nativeEnum(MessageType).optional(),
   replyToId: z.string().optional(),
-  media: z
-    .object({
-      url: z.string(),
-      publicId: z.string(),
-      mimeType: z.string(),
-      width: z.number().optional(),
-      height: z.number().optional(),
-      duration: z.number().optional(),
-      bytes: z.number().optional(),
-    })
-    .optional(),
+  media: z.object({ publicId: z.string() }).optional(),
 });
 
 export type SendMessage = z.infer<typeof sendMessageSchema>;
