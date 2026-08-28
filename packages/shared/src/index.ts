@@ -9,3 +9,4 @@ export * from './contracts/user';
 export * from './contracts/post';
 export * from './contracts/chat';
 export * from './contracts/notification';
+export * from './contracts/audit';

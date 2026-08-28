@@ -5,7 +5,9 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between, MoreThan, IsNull } from 'typeorm';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { Repository, MoreThan, IsNull } from 'typeorm';
 import { User, UserRole } from '../../auth/entities/user.entity';
 import { Post } from '../../posts/entities/post.entity';
 import { Follow } from '../../users/follow/entities/follow.entity';
@@ -14,14 +16,33 @@ import { Reply } from '../../posts/entities/reply.entity';
 import { Repost } from '../../posts/entities/repost.entity';
 import { Conversation } from '../../chat/entities/conversation.entity';
 import { Message } from '../../chat/entities/message.entity';
-import { AdminFilters, SystemMetrics } from '../types/admin-types';
+import { SystemMetrics, DailyStat } from '../types/admin-types';
 import { CloudinaryService } from '../../../common/cloudinary/cloudinary.service';
+import { CacheService } from '../../../common/services/cache.service';
 import { AuditLog } from '../../auth/entities/audit-log.entity';
 import { plainToInstance } from 'class-transformer';
 import { PostResponseDto } from '../../posts/dto/post-response.dto';
 import { UserResponseDto } from '../../auth/dto/user-response.dto';
 import { ReplyResponseDto } from '../../posts/dto/reply-response.dto';
-import { buildPageMeta } from '../../../common/pagination/build-page-meta';
+import { AdminUserDto } from '../dto/admin-user.dto';
+import { AdminPostDto } from '../dto/admin-post.dto';
+import { AuditLogResponseDto } from '../dto/audit-log.dto';
+import {
+  AdminAuditFilterDto,
+  AdminPostFilterDto,
+  AdminUserFilterDto,
+} from '../dto/admin-filter.dto';
+import type { Cursor, CursorPage } from '@echo/shared';
+import {
+  applyCreatedAtCursor,
+  buildCursorPage,
+  decodeRequestCursor,
+} from '../../../common/pagination/apply-cursor';
+import { MEDIA_CLEANUP_QUEUE } from '../../../common/queue/queue.module';
+import type { MediaCleanupJobData } from '../../../common/queue/media-cleanup.processor';
+
+const ADMIN_METRICS_CACHE_TTL_SECONDS = 60;
+const ADMIN_DAILY_STATS_CACHE_TTL_SECONDS = 60;
 
 @Injectable()
 export class AdminService {
@@ -49,10 +70,28 @@ export class AdminService {
 
     //* Services
     private readonly cloudinary: CloudinaryService,
+    private readonly cacheService: CacheService,
+    @InjectQueue(MEDIA_CLEANUP_QUEUE)
+    private readonly mediaCleanupQueue: Queue<MediaCleanupJobData>,
   ) {}
 
-  //TODO ==================== SYSTEM METRICS ====================
+  //* ==================== SYSTEM METRICS ====================
+  //* OPT-16: ~20 count() queries per dashboard load, uncached. Cache the whole computed
+  //* object for a short TTL (same pattern as feed.service.ts's ALGO_FEED_CACHE_TTL_SECONDS).
   async getSystemMetrics(): Promise<SystemMetrics> {
+    const cached = await this.cacheService.get<SystemMetrics>('admin:metrics');
+    if (cached) return cached;
+
+    const metrics = await this.computeSystemMetrics();
+    await this.cacheService.set(
+      'admin:metrics',
+      metrics,
+      ADMIN_METRICS_CACHE_TTL_SECONDS,
+    );
+    return metrics;
+  }
+
+  private async computeSystemMetrics(): Promise<SystemMetrics> {
     try {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
@@ -186,9 +225,11 @@ export class AdminService {
           averageLikesPerPost,
           averageRepliesPerPost,
           averageRepostsPerPost,
-          mostEngagedPost: plainToInstance(PostResponseDto, mostEngagedPost, {
-            excludeExtraneousValues: true,
-          }),
+          mostEngagedPost: mostEngagedPost
+            ? plainToInstance(PostResponseDto, mostEngagedPost, {
+                excludeExtraneousValues: true,
+              })
+            : null,
         },
         chat: {
           conversations: totalConversations,
@@ -207,84 +248,93 @@ export class AdminService {
     }
   }
 
-  //TODO ==================== GET ALL USERS ====================
-  async getAllUsers(filters: AdminFilters = {}) {
-    try {
-      const page = filters.page || 1;
-      const limit = Math.min(filters.limit || 50, 100);
-      const skip = (page - 1) * limit;
+  //* ==================== GET ALL USERS (keyset, ADMIN-1/ADMIN-2) ====================
+  async getAllUsers(
+    filters: AdminUserFilterDto,
+  ): Promise<CursorPage<AdminUserDto>> {
+    const limit = filters.limit ?? 20;
+    const cursor = decodeRequestCursor<Cursor>(filters.cursor);
 
-      //* 1.Build query
-      let queryBuilder = this.userRepo
-        .createQueryBuilder('user')
-        .leftJoinAndSelect('user.posts', 'posts')
-        .where('user.deletedAt IS NULL');
+    //* No leftJoinAndSelect('user.posts') — that join multiplied rows per post and broke
+    //* pagination (ADMIN-2). Post counts are loaded separately, batched, below.
+    let qb = this.userRepo
+      .createQueryBuilder('user')
+      .where('user.deletedAt IS NULL');
 
-      //* 2.Apply SEARCH filters
-      if (filters.search) {
-        queryBuilder = queryBuilder.andWhere(
-          `(user.username ILIKE :search
+    if (filters.search) {
+      qb = qb.andWhere(
+        `(user.username ILIKE :search
           OR user.firstName ILIKE :search
           OR user.lastName ILIKE :search
           OR user.email ILIKE :search)`,
-          { search: `%${filters.search}%` },
-        );
-      }
-      //* 3.Apply MODERATOR/ROLE filters
-      if (filters.role) {
-        switch (filters.role) {
-          case 'admin':
-            queryBuilder = queryBuilder.andWhere('user.role = :role', {
-              role: UserRole.ADMIN,
-            });
-            break;
-          case 'moderator':
-            queryBuilder = queryBuilder.andWhere(
-              'user.isModerator = :isModerator',
-              { isModerator: true },
-            );
-            break;
-          case 'banned':
-            queryBuilder = queryBuilder.andWhere('user.isBanned = :isBanned', {
-              isBanned: true,
-            });
-            break;
-        }
-      }
-      //* 4.Apply the period of joining
-      if (filters.dateFrom && filters.dateTo) {
-        queryBuilder = queryBuilder.andWhere(
-          'user.createdAt BETWEEN :dateFrom AND :dateTo',
-          {
-            dateFrom: filters.dateFrom,
-            dateTo: filters.dateTo,
-          },
-        );
-      }
-
-      //* 5.Apply sorting
-      const sortBy = filters.sortBy || 'createdAt';
-      const sortOrder = filters.sortOrder || 'DESC';
-      queryBuilder = queryBuilder.orderBy(`user.${sortBy}`, sortOrder);
-
-      //* 6.Get paginated results
-      const [users, total] = await queryBuilder
-        .skip(skip)
-        .take(limit)
-        .getManyAndCount();
-
-      return {
-        users,
-        pagination: buildPageMeta({ page, limit, total }),
-        filters,
-      };
-    } catch (error) {
-      this.logger.error(`Error getting all users: ${error.message}`);
-      throw error;
+        { search: `%${filters.search}%` },
+      );
     }
+
+    if (filters.role) {
+      switch (filters.role) {
+        case 'admin':
+          qb = qb.andWhere('user.role = :role', { role: UserRole.ADMIN });
+          break;
+        case 'moderator':
+          qb = qb.andWhere('user.isModerator = :isModerator', {
+            isModerator: true,
+          });
+          break;
+        case 'banned':
+          qb = qb.andWhere('user.isBanned = :isBanned', { isBanned: true });
+          break;
+      }
+    }
+
+    if (filters.dateFrom && filters.dateTo) {
+      qb = qb.andWhere('user.createdAt BETWEEN :dateFrom AND :dateTo', {
+        dateFrom: filters.dateFrom,
+        dateTo: filters.dateTo,
+      });
+    }
+
+    applyCreatedAtCursor(qb, 'user', cursor, limit);
+    const rows = await qb.getMany();
+    const pageRows = rows.length > limit ? rows.slice(0, limit) : rows;
+
+    const postCounts = await this.getPostCountsByAuthor(
+      pageRows.map((u) => u.id),
+    );
+
+    return buildCursorPage(
+      rows,
+      limit,
+      (user) =>
+        plainToInstance(
+          AdminUserDto,
+          { ...user, postCount: postCounts.get(user.id) ?? 0 },
+          { excludeExtraneousValues: true },
+        ),
+      (user) => ({
+        createdAt: user.createdAt as unknown as string,
+        id: user.id,
+      }),
+    );
   }
 
-  //TODO ==================== GET USER DETAILS ====================
+  /** One grouped query instead of one count() per user (no N+1). */
+  private async getPostCountsByAuthor(
+    userIds: string[],
+  ): Promise<Map<string, number>> {
+    if (userIds.length === 0) return new Map();
+    const rows = await this.postRepo
+      .createQueryBuilder('post')
+      .select('post.authorId', 'authorId')
+      .addSelect('COUNT(*)', 'count')
+      .where('post.authorId IN (:...userIds)', { userIds })
+      .andWhere('post.deletedAt IS NULL')
+      .groupBy('post.authorId')
+      .getRawMany<{ authorId: string; count: string }>();
+    return new Map(rows.map((r) => [r.authorId, Number(r.count)]));
+  }
+
+  //* ==================== GET USER DETAILS ====================
   async getUserDetails(userId: string) {
     //* 1. Load ONLY the user + notification prefs
     const user = await this.userRepo
@@ -344,9 +394,11 @@ export class AdminService {
       .getMany();
 
     return {
-      ...plainToInstance(UserResponseDto, user, {
-        excludeExtraneousValues: true,
-      }),
+      ...plainToInstance(
+        AdminUserDto,
+        { ...user, postCount: postsCount },
+        { excludeExtraneousValues: true },
+      ),
       stats: {
         followersCount,
         followingCount,
@@ -354,15 +406,40 @@ export class AdminService {
         likesCount,
       },
       recent: {
-        posts: recentPosts,
-        followers: recentFollowers.map((f) => f.follower),
-        following: recentFollowing.map((f) => f.following),
+        posts: plainToInstance(PostResponseDto, recentPosts, {
+          excludeExtraneousValues: true,
+        }),
+        followers: plainToInstance(
+          UserResponseDto,
+          recentFollowers.map((f) => f.follower),
+          { excludeExtraneousValues: true },
+        ),
+        following: plainToInstance(
+          UserResponseDto,
+          recentFollowing.map((f) => f.following),
+          { excludeExtraneousValues: true },
+        ),
       },
     };
   }
 
-  //TODO ==================== BAN/UN-BAN USER ====================
+  /** Refuses an action that would leave zero admins (guardrail #9). */
+  private async assertNotLastAdmin(user: User): Promise<void> {
+    if (user.role !== UserRole.ADMIN) return;
+    const adminCount = await this.userRepo.count({
+      where: { role: UserRole.ADMIN, deletedAt: undefined },
+    });
+    if (adminCount <= 1) {
+      throw new BadRequestException('Cannot remove the last remaining admin');
+    }
+  }
+
+  //* ==================== BAN/UN-BAN USER ====================
   async banUser(userId: string, adminId: string, reason?: string) {
+    if (userId === adminId) {
+      throw new BadRequestException('Admins cannot ban themselves');
+    }
+
     const queryRunner = this.userRepo.manager.connection.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -398,7 +475,7 @@ export class AdminService {
       await queryRunner.release();
     }
   }
-  //TODO ========================== UN-BAN USER ===========================
+  //* ========================== UN-BAN USER ===========================
   async unbanUser(userId: string, adminId: string) {
     const queryRunner = this.userRepo.manager.connection.createQueryRunner();
     await queryRunner.connect();
@@ -433,12 +510,18 @@ export class AdminService {
     }
   }
 
-  //TODO ==================== UPDATE USER ROLE ====================
+  //* ==================== UPDATE USER ROLE ====================
   async updateUserRole(
     userId: string,
     role: 'admin' | 'moderator' | 'user',
     adminId: string,
   ) {
+    if (userId === adminId && role !== 'admin') {
+      throw new BadRequestException(
+        'Admins cannot demote themselves — ask another admin',
+      );
+    }
+
     const queryRunner = this.userRepo.manager.connection.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -447,6 +530,10 @@ export class AdminService {
       const user = await this.userRepo.findOne({ where: { id: userId } });
       if (!user) {
         throw new NotFoundException('User not found');
+      }
+
+      if (role !== 'admin') {
+        await this.assertNotLastAdmin(user);
       }
 
       const updates: Partial<User> = {};
@@ -477,58 +564,48 @@ export class AdminService {
     }
   }
 
-  //TODO ==================== GET ALL POSTS ====================
-  async getAllPosts(filters: AdminFilters = {}) {
-    try {
-      const page = filters.page || 1;
-      const limit = Math.min(filters.limit || 50, 100);
-      const skip = (page - 1) * limit;
+  //* ==================== GET ALL POSTS (keyset, ADMIN-1) ====================
+  async getAllPosts(
+    filters: AdminPostFilterDto,
+  ): Promise<CursorPage<AdminPostDto>> {
+    const limit = filters.limit ?? 20;
+    const cursor = decodeRequestCursor<Cursor>(filters.cursor);
 
-      let queryBuilder = this.postRepo
-        .createQueryBuilder('post')
-        .leftJoinAndSelect('post.author', 'author')
-        .leftJoinAndSelect('post.media', 'media')
-        .where('post.deletedAt IS NULL');
+    let qb = this.postRepo
+      .createQueryBuilder('post')
+      .leftJoinAndSelect('post.author', 'author')
+      .leftJoinAndSelect('post.media', 'media')
+      .where('post.deletedAt IS NULL');
 
-      if (filters.search) {
-        queryBuilder = queryBuilder.andWhere('post.content ILIKE :search', {
-          search: `%${filters.search}%`,
-        });
-      }
-
-      if (filters.dateFrom && filters.dateTo) {
-        queryBuilder = queryBuilder.andWhere(
-          'post.createdAt BETWEEN :dateFrom AND :dateTo',
-          {
-            dateFrom: filters.dateFrom,
-            dateTo: filters.dateTo,
-          },
-        );
-      }
-
-      const sortBy = filters.sortBy || 'createdAt';
-      const sortOrder = filters.sortOrder || 'DESC';
-      queryBuilder = queryBuilder.orderBy(`post.${sortBy}`, sortOrder);
-
-      const [posts, total] = await queryBuilder
-        .skip(skip)
-        .take(limit)
-        .getManyAndCount();
-
-      return {
-        posts: plainToInstance(PostResponseDto, posts, {
-          excludeExtraneousValues: true,
-        }),
-        pagination: buildPageMeta({ page, limit, total }),
-        filters,
-      };
-    } catch (error) {
-      this.logger.error(`Error getting all posts: ${error.message}`);
-      throw error;
+    if (filters.search) {
+      qb = qb.andWhere('post.content ILIKE :search', {
+        search: `%${filters.search}%`,
+      });
     }
+
+    if (filters.dateFrom && filters.dateTo) {
+      qb = qb.andWhere('post.createdAt BETWEEN :dateFrom AND :dateTo', {
+        dateFrom: filters.dateFrom,
+        dateTo: filters.dateTo,
+      });
+    }
+
+    applyCreatedAtCursor(qb, 'post', cursor, limit);
+    const rows = await qb.getMany();
+
+    return buildCursorPage(
+      rows,
+      limit,
+      (post) =>
+        plainToInstance(AdminPostDto, post, { excludeExtraneousValues: true }),
+      (post) => ({
+        createdAt: post.createdAt as unknown as string,
+        id: post.id,
+      }),
+    );
   }
 
-  //TODO ==================== GET POST DETAILS ====================
+  //* ==================== GET POST DETAILS ====================
   async getPostDetails(postId: string) {
     try {
       //* 1. Load ONLY the post + author + media
@@ -593,7 +670,7 @@ export class AdminService {
       ]);
 
       return {
-        post: plainToInstance(PostResponseDto, post, {
+        post: plainToInstance(AdminPostDto, post, {
           excludeExtraneousValues: true,
         }),
         engagement: {
@@ -626,8 +703,42 @@ export class AdminService {
       throw error;
     }
   }
-  //TODO ==================== DELETE POST (ADMIN) ====================
-  async deletePostAsAdmin(postId: string, adminId: string, reason?: string) {
+
+  //* ==================== HIDE POST (soft, moderator+admin) — ADMIN-3 ====================
+  //* Default admin/moderator moderation action: a soft-delete, restorable by
+  //* `restorePost` below. Hard-purge is a separate, explicit, admin-only action.
+  async hidePostAsAdmin(postId: string, adminId: string, reason?: string) {
+    const queryRunner = this.postRepo.manager.connection.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      const post = await this.postRepo.findOne({ where: { id: postId } });
+      if (!post) {
+        throw new NotFoundException('Post not found');
+      }
+
+      await queryRunner.manager.softDelete(Post, { id: postId });
+      await queryRunner.commitTransaction();
+
+      this.logger.log(
+        `Post ${postId} hidden by admin/moderator ${adminId}${reason ? ` (reason: ${reason})` : ''}`,
+      );
+      return { success: true, message: 'Post hidden successfully' };
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      this.logger.error(`Error hiding post as admin: ${error.message}`);
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  //* ==================== HARD PURGE POST (admin-only) — ADMIN-3 ====================
+  //* Irreversible: hard-deletes the row in a transaction, then enqueues Cloudinary asset
+  //* deletion onto MediaCleanupQueue instead of calling cloudinary.deleteFile inline —
+  //* the DB commit must not wait on (or fail because of) a third-party API call.
+  async hardPurgePost(postId: string, adminId: string, reason?: string) {
     const queryRunner = this.postRepo.manager.connection.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -635,44 +746,46 @@ export class AdminService {
     try {
       const post = await this.postRepo.findOne({
         where: { id: postId },
-        relations: ['author', 'media'],
+        relations: ['media'],
+        withDeleted: true,
       });
 
       if (!post) {
         throw new NotFoundException('Post not found');
       }
 
-      //* Hard delete the post (admin override)
       await queryRunner.manager.delete(Post, { id: postId });
+      await queryRunner.commitTransaction();
 
-      //* Also delete associated media from Cloudinary
       if (post.media && post.media.length > 0) {
         await Promise.all(
           post.media.map((m) =>
-            this.cloudinary.deleteFile(m.publicId, m.resourceType),
+            this.mediaCleanupQueue.add('purge-media', {
+              publicId: m.publicId,
+              resourceType: m.resourceType,
+              postId,
+            }),
           ),
         );
         this.logger.log(
-          `Post ${postId} had ${post.media.length} media items to delete`,
+          `Post ${postId} purged; enqueued ${post.media.length} media cleanup job(s)`,
         );
       }
 
-      await queryRunner.commitTransaction();
-
       this.logger.log(
-        `Post ${postId} deleted by admin ${adminId}${reason ? ` (reason: ${reason})` : ''}`,
+        `Post ${postId} hard-purged by admin ${adminId}${reason ? ` (reason: ${reason})` : ''}`,
       );
-      return { success: true, message: 'Post deleted successfully' };
+      return { success: true, message: 'Post permanently deleted' };
     } catch (error) {
       await queryRunner.rollbackTransaction();
-      this.logger.error(`Error deleting post as admin: ${error.message}`);
+      this.logger.error(`Error purging post: ${error.message}`);
       throw error;
     } finally {
       await queryRunner.release();
     }
   }
 
-  //TODO ==================== RESTORE DELETED POST ====================
+  //* ==================== RESTORE DELETED POST ====================
   async restorePost(postId: string, adminId: string) {
     const queryRunner = this.postRepo.manager.connection.createQueryRunner();
     await queryRunner.connect();
@@ -706,113 +819,139 @@ export class AdminService {
     }
   }
 
-  //TODO ==================== GET AUDIT LOGS ====================
-  async getAuditLogs(filters: AdminFilters = {}) {
-    try {
-      const page = filters.page || 1;
-      const limit = Math.min(filters.limit || 50, 100);
-      const skip = (page - 1) * limit;
+  //* ==================== GET AUDIT LOGS (keyset, ADMIN-1) ====================
+  async getAuditLogs(
+    filters: AdminAuditFilterDto,
+  ): Promise<CursorPage<AuditLogResponseDto>> {
+    const limit = filters.limit ?? 20;
+    const cursor = decodeRequestCursor<Cursor>(filters.cursor);
 
-      const sortBy = filters.sortBy || 'createdAt';
-      const sortOrder = filters.sortOrder || 'DESC';
+    let qb = this.auditLogRepo.createQueryBuilder('logs');
 
-      const qb = this.auditLogRepo
-        .createQueryBuilder('logs')
-        .orderBy(`logs.${sortBy}`, sortOrder)
-        .take(limit)
-        .skip(skip);
-
-      //* --- SEARCH ---
-      if (filters.search) {
-        qb.andWhere(
-          `(logs.userId ILIKE :search 
+    if (filters.search) {
+      qb = qb.andWhere(
+        `(logs.userId ILIKE :search
           OR logs.action::text ILIKE :search
           OR logs.resource::text ILIKE :search
           OR logs.riskEvent::text ILIKE :search)`,
-          { search: `%${filters.search}%` },
-        );
-      }
-
-      //* --- DATE RANGE ---
-      if (filters.dateFrom && filters.dateTo) {
-        qb.andWhere('logs.createdAt BETWEEN :dateFrom AND :dateTo', {
-          dateFrom: filters.dateFrom,
-          dateTo: filters.dateTo,
-        });
-      } else if (filters.dateFrom) {
-        qb.andWhere('logs.createdAt >= :dateFrom', {
-          dateFrom: filters.dateFrom,
-        });
-      } else if (filters.dateTo) {
-        qb.andWhere('logs.createdAt <= :dateTo', { dateTo: filters.dateTo });
-      }
-
-      const [logs, total] = await qb.getManyAndCount();
-
-      return {
-        page,
-        limit,
-        total,
-        logs,
-      };
-    } catch (error) {
-      this.logger.error(`Error getting audit logs: ${error.message}`);
-      throw error;
+        { search: `%${filters.search}%` },
+      );
     }
+    if (filters.actorId) {
+      qb = qb.andWhere('logs.userId = :actorId', { actorId: filters.actorId });
+    }
+    if (filters.action) {
+      qb = qb.andWhere('logs.action = :action', { action: filters.action });
+    }
+    if (filters.resource) {
+      qb = qb.andWhere('logs.resource = :resource', {
+        resource: filters.resource,
+      });
+    }
+    if (filters.severity) {
+      qb = qb.andWhere('logs.severity = :severity', {
+        severity: filters.severity,
+      });
+    }
+    if (filters.outcome) {
+      qb = qb.andWhere('logs.outcome = :outcome', { outcome: filters.outcome });
+    }
+
+    if (filters.dateFrom && filters.dateTo) {
+      qb = qb.andWhere('logs.createdAt BETWEEN :dateFrom AND :dateTo', {
+        dateFrom: filters.dateFrom,
+        dateTo: filters.dateTo,
+      });
+    } else if (filters.dateFrom) {
+      qb = qb.andWhere('logs.createdAt >= :dateFrom', {
+        dateFrom: filters.dateFrom,
+      });
+    } else if (filters.dateTo) {
+      qb = qb.andWhere('logs.createdAt <= :dateTo', { dateTo: filters.dateTo });
+    }
+
+    applyCreatedAtCursor(qb, 'logs', cursor, limit);
+    const rows = await qb.getMany();
+
+    return buildCursorPage(
+      rows,
+      limit,
+      (log) =>
+        plainToInstance(AuditLogResponseDto, log, {
+          excludeExtraneousValues: true,
+        }),
+      (log) => ({ createdAt: log.createdAt as unknown as string, id: log.id }),
+    );
   }
 
-  //TODO ==================== GET DAILY STATS ====================
-  async getDailyStats(days: number = 7) {
+  //* ==================== GET DAILY STATS (OPT-17: single GROUP BY, not a per-day loop) =====
+  async getDailyStats(days: number = 7): Promise<DailyStat[]> {
+    const cacheKey = `admin:daily-stats:${days}`;
+    const cached = await this.cacheService.get<DailyStat[]>(cacheKey);
+    if (cached) return cached;
+
+    const stats = await this.computeDailyStats(days);
+    await this.cacheService.set(
+      cacheKey,
+      stats,
+      ADMIN_DAILY_STATS_CACHE_TTL_SECONDS,
+    );
+    return stats;
+  }
+
+  private async computeDailyStats(days: number): Promise<DailyStat[]> {
     try {
-      const stats: {
-        date: Date | string;
-        newUsers: number | string;
-        newPosts: number | string;
-        newLikes: number | string;
-      }[] = [];
-      const today = new Date();
+      const startDate = new Date();
+      startDate.setDate(startDate.getDate() - (days - 1));
+      startDate.setHours(0, 0, 0, 0);
 
-      for (let i = days - 1; i >= 0; i--) {
-        const date = new Date(today);
-        date.setDate(date.getDate() - i);
-        date.setHours(0, 0, 0, 0);
+      const [userRows, postRows, likeRows] = await Promise.all([
+        this.groupCountsByDay(this.userRepo, 'u', startDate),
+        this.groupCountsByDay(this.postRepo, 'p', startDate),
+        this.groupCountsByDay(this.likeRepo, 'l', startDate),
+      ]);
 
-        const nextDay = new Date(date);
-        nextDay.setDate(nextDay.getDate() + 1);
+      const userMap = new Map(userRows.map((r) => [r.date, r.count]));
+      const postMap = new Map(postRows.map((r) => [r.date, r.count]));
+      const likeMap = new Map(likeRows.map((r) => [r.date, r.count]));
 
-        const [newUsers, newPosts, newLikes] = await Promise.all([
-          this.userRepo.count({
-            where: {
-              createdAt: Between(date, nextDay),
-              deletedAt: undefined,
-            },
-          }),
-          this.postRepo.count({
-            where: {
-              createdAt: Between(date, nextDay),
-              deletedAt: undefined,
-            },
-          }),
-          this.likeRepo.count({
-            where: {
-              createdAt: Between(date, nextDay),
-              deletedAt: undefined,
-            },
-          }),
-        ]);
-
+      const stats: DailyStat[] = [];
+      for (let i = 0; i < days; i++) {
+        const date = new Date(startDate);
+        date.setDate(date.getDate() + i);
+        const key = date.toISOString().split('T')[0];
         stats.push({
-          date: date.toISOString().split('T')[0],
-          newUsers,
-          newPosts,
-          newLikes,
+          date: key,
+          newUsers: userMap.get(key) ?? 0,
+          newPosts: postMap.get(key) ?? 0,
+          newLikes: likeMap.get(key) ?? 0,
         });
       }
-
       return stats;
     } catch (error) {
       this.logger.error(`Error getting daily stats: ${error.message}`);
       throw error;
     }
+  }
+
+  private async groupCountsByDay<
+    T extends { createdAt: Date; deletedAt?: Date | null },
+  >(
+    repo: Repository<T>,
+    alias: string,
+    startDate: Date,
+  ): Promise<{ date: string; count: number }[]> {
+    const rows = await repo
+      .createQueryBuilder(alias)
+      .select(`DATE(${alias}.createdAt)`, 'date')
+      .addSelect('COUNT(*)', 'count')
+      .where(`${alias}.createdAt >= :startDate`, { startDate })
+      .andWhere(`${alias}.deletedAt IS NULL`)
+      .groupBy('date')
+      .getRawMany<{ date: string; count: string }>();
+    return rows.map((r) => ({
+      date: new Date(r.date).toISOString().split('T')[0],
+      count: Number(r.count),
+    }));
   }
 }

@@ -1,3 +1,5 @@
+import { PostResponseDto } from '../../posts/dto/post-response.dto';
+
 export interface SystemMetrics {
   users: {
     total: number;
@@ -34,7 +36,7 @@ export interface SystemMetrics {
     averageLikesPerPost: number;
     averageRepliesPerPost: number;
     averageRepostsPerPost: number;
-    mostEngagedPost: any;
+    mostEngagedPost: PostResponseDto | null;
   };
   chat: {
     conversations: number;
@@ -48,13 +50,9 @@ export interface SystemMetrics {
   };
 }
 
-export interface AdminFilters {
-  page?: number;
-  limit?: number;
-  search?: string;
-  role?: 'user' | 'admin' | 'moderator' | 'banned';
-  dateFrom?: Date;
-  dateTo?: Date;
-  sortBy?: string;
-  sortOrder?: 'ASC' | 'DESC';
+export interface DailyStat {
+  date: string;
+  newUsers: number;
+  newPosts: number;
+  newLikes: number;
 }

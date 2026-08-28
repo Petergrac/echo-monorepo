@@ -71,6 +71,7 @@ export class AuthService {
       user.id,
       user.role,
       user.isBanned,
+      user.isModerator,
     );
 
     //* 5. Generate refresh token (hashed in DB)
@@ -133,6 +134,7 @@ export class AuthService {
       user.id,
       user.role,
       user.isBanned,
+      user.isModerator,
     );
     const { token: refreshToken, expiresAt } =
       await this.tokenService.createRefreshToken(user.id, ip, userAgent);

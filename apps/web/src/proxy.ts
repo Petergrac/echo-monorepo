@@ -30,6 +30,30 @@ function isTokenExpired(token: string): boolean {
   }
 }
 
+interface DecodedRolePayload {
+  role?: string;
+  isModerator?: boolean;
+}
+
+/**
+ * Decodes (never verifies — CLAUDE.md §10) the role/isModerator claims off the access
+ * token for the `/admin/*` UX gate. This is a convenience redirect only; the backend's
+ * `AdminPermissionGuard` (NestJS, which owns the secret) is the real authority.
+ */
+function getRole(token: string): DecodedRolePayload {
+  try {
+    return JSON.parse(atob(token.split(".")[1])) as DecodedRolePayload;
+  } catch {
+    return {};
+  }
+}
+
+function canAccessAdmin(token: string | undefined): boolean {
+  if (!token) return false;
+  const { role, isModerator } = getRole(token);
+  return role === "admin" || isModerator === true;
+}
+
 export async function proxy(req: NextRequest) {
   const refreshToken = req.cookies.get("refresh_token")?.value;
   const accessToken = req.cookies.get("access_token")?.value;
@@ -99,6 +123,16 @@ export async function proxy(req: NextRequest) {
       //* Backend unreachable — let the request through with whatever token it
       //* has; the backend guard is the real authority and will reject it if invalid.
     }
+  }
+
+  //* 6. `/admin/*` UX gate — decoded-claims only, never treated as verified (CLAUDE.md
+  //*    §10). The backend's AdminPermissionGuard is the real authority; this just avoids
+  //*    flashing the admin shell at a user who will get a 403 from every fetch anyway.
+  if (pathname.startsWith("/admin") && !canAccessAdmin(currentAccessToken)) {
+    if (isApiRequest) {
+      return new NextResponse(null, { status: 403 });
+    }
+    return NextResponse.redirect(new URL("/feed", req.url));
   }
 
   //* 5. If we refreshed, forward the fresh token to this render (Server

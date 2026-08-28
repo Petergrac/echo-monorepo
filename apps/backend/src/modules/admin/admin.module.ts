@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AdminService } from './services/admin.service';
 import { AdminController } from './controllers/admin.controller';
-import { AdminGuard } from './guards/admin.guard';
+import { AdminPermissionGuard } from '../../common/guards/admin-permission.guard';
 import { CloudinaryModule } from '../../common/cloudinary/cloudinary.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { User } from '../auth/entities/user.entity';
@@ -30,6 +30,6 @@ import { Reply } from '../posts/entities/reply.entity';
     CloudinaryModule,
   ],
   controllers: [AdminController],
-  providers: [AdminService, AdminGuard],
+  providers: [AdminService, AdminPermissionGuard],
 })
 export class AdminModule {}

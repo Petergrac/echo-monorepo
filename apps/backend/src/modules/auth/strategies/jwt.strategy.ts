@@ -8,6 +8,7 @@ export interface JwtPayload {
   sub: string;
   role: string;
   isBanned: boolean;
+  isModerator?: boolean;
   iat?: number;
   exp?: number;
 }
@@ -34,6 +35,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     return {
       userId: payload.sub,
       role: payload.role,
+      isModerator: payload.isModerator ?? false,
     };
   }
 }

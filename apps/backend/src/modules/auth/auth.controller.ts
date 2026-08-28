@@ -272,12 +272,14 @@ export class AuthController {
       userId,
       role,
       isBanned,
+      isModerator,
     } = await this.tokenService.rotateRefreshToken(refreshToken, ip, userAgent);
 
     const accessToken = await this.tokenService.createAccessToken(
       userId,
       role,
       isBanned,
+      isModerator,
     );
 
     res.cookie('refresh_token', newRefreshToken, {

@@ -11,138 +11,157 @@ import {
   UseGuards,
   ParseUUIDPipe,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import {
+  HealthCheck,
+  HealthCheckService,
+  TypeOrmHealthIndicator,
+} from '@nestjs/terminus';
 import { AdminService } from '../services/admin.service';
-import { AdminGuard } from '../guards/admin.guard';
+import { AdminPermissionGuard } from '../../../common/guards/admin-permission.guard';
+import {
+  RequireAdmin,
+  RequireModerator,
+} from '../../../common/decorators/admin-action.decorator';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import type { Request } from 'express';
+import {
+  AdminAuditFilterDto,
+  AdminPostFilterDto,
+  AdminUserFilterDto,
+} from '../dto/admin-filter.dto';
 
-interface AdminFilters {
-  page?: number;
-  limit?: number;
-  search?: string;
-  role?: 'user' | 'admin' | 'moderator' | 'banned';
-  dateFrom?: string;
-  dateTo?: string;
-  sortBy?: string;
-  sortOrder?: 'ASC' | 'DESC';
+/** Every mutation the acting admin/moderator id is derived from, never trusted client input. */
+function actorId(req: Request): string {
+  return (req.user as { userId: string }).userId;
 }
 
 @Controller('admin')
-@UseGuards(JwtAuthGuard, AdminGuard)
+@UseGuards(JwtAuthGuard, AdminPermissionGuard)
 export class AdminController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly health: HealthCheckService,
+    private readonly db: TypeOrmHealthIndicator,
+  ) {}
 
-  //TODO ==================== SYSTEM DASHBOARD ====================
+  //* ==================== SYSTEM DASHBOARD ====================
+  @RequireModerator()
   @Get('dashboard')
   async getDashboard() {
     return this.adminService.getSystemMetrics();
   }
 
+  @RequireModerator()
   @Get('stats/daily')
   async getDailyStats(@Query('days') days: number = 7) {
     return this.adminService.getDailyStats(days);
   }
 
-  //TODO ==================== USER MANAGEMENT ====================
+  //* ==================== USER MANAGEMENT ====================
+  @RequireModerator()
   @Get('users')
-  async getAllUsers(@Query() filters: AdminFilters) {
-    const processedFilters = {
-      ...filters,
-      dateFrom: filters.dateFrom ? new Date(filters.dateFrom) : undefined,
-      dateTo: filters.dateTo ? new Date(filters.dateTo) : undefined,
-    };
-    return this.adminService.getAllUsers(processedFilters);
+  async getAllUsers(@Query() filters: AdminUserFilterDto) {
+    return this.adminService.getAllUsers(filters);
   }
 
+  @RequireModerator()
   @Get('users/:id')
   async getUserDetails(@Param('id', new ParseUUIDPipe()) userId: string) {
     return this.adminService.getUserDetails(userId);
   }
 
+  @RequireAdmin()
+  @Throttle({ default: { ttl: 10000, limit: 10 } })
   @Post('users/:id/ban')
   async banUser(
     @Req() req: Request,
     @Param('id', new ParseUUIDPipe()) userId: string,
     @Body('reason') reason?: string,
   ) {
-    const adminId = (req.user as { userId: string }).userId;
-    return this.adminService.banUser(userId, adminId, reason);
+    return this.adminService.banUser(userId, actorId(req), reason);
   }
 
+  @RequireAdmin()
+  @Throttle({ default: { ttl: 10000, limit: 10 } })
   @Post('users/:id/unban')
   async unbanUser(
     @Req() req: Request,
     @Param('id', new ParseUUIDPipe()) userId: string,
   ) {
-    const adminId = (req.user as { userId: string }).userId;
-    return this.adminService.unbanUser(userId, adminId);
+    return this.adminService.unbanUser(userId, actorId(req));
   }
 
+  @RequireAdmin()
+  @Throttle({ default: { ttl: 10000, limit: 10 } })
   @Patch('users/:id/role')
   async updateUserRole(
     @Req() req: Request,
     @Param('id', new ParseUUIDPipe()) userId: string,
     @Body('role') role: 'admin' | 'moderator' | 'user',
   ) {
-    const adminId = (req.user as { userId: string }).userId;
-    return this.adminService.updateUserRole(userId, role, adminId);
+    return this.adminService.updateUserRole(userId, role, actorId(req));
   }
 
-  //TODO ==================== POST MANAGEMENT ====================
+  //* ==================== POST MANAGEMENT ====================
+  @RequireModerator()
   @Get('posts')
-  async getAllPosts(@Query() filters: AdminFilters) {
-    const processedFilters = {
-      ...filters,
-      dateFrom: filters.dateFrom ? new Date(filters.dateFrom) : undefined,
-      dateTo: filters.dateTo ? new Date(filters.dateTo) : undefined,
-    };
-    return this.adminService.getAllPosts(processedFilters);
+  async getAllPosts(@Query() filters: AdminPostFilterDto) {
+    return this.adminService.getAllPosts(filters);
   }
 
+  @RequireModerator()
   @Get('posts/:id')
   async getPostDetails(@Param('id', new ParseUUIDPipe()) postId: string) {
     return this.adminService.getPostDetails(postId);
   }
 
+  //* Default admin/moderator action: SOFT hide (restorable). Hard-purge is separate
+  //* and admin-only (ADMIN-3).
+  @RequireModerator()
+  @Throttle({ default: { ttl: 10000, limit: 20 } })
   @Delete('posts/:id')
-  async deletePost(
+  async hidePost(
     @Req() req: Request,
     @Param('id', new ParseUUIDPipe()) postId: string,
     @Body('reason') reason?: string,
   ) {
-    const adminId = (req.user as { userId: string }).userId;
-    return this.adminService.deletePostAsAdmin(postId, adminId, reason);
+    return this.adminService.hidePostAsAdmin(postId, actorId(req), reason);
   }
 
+  @RequireAdmin()
+  @Throttle({ default: { ttl: 10000, limit: 10 } })
+  @Delete('posts/:id/purge')
+  async purgePost(
+    @Req() req: Request,
+    @Param('id', new ParseUUIDPipe()) postId: string,
+    @Body('reason') reason?: string,
+  ) {
+    return this.adminService.hardPurgePost(postId, actorId(req), reason);
+  }
+
+  @RequireModerator()
+  @Throttle({ default: { ttl: 10000, limit: 20 } })
   @Post('posts/:id/restore')
   async restorePost(
     @Req() req: Request,
     @Param('id', new ParseUUIDPipe()) postId: string,
   ) {
-    const adminId = (req.user as { userId: string }).userId;
-    return this.adminService.restorePost(postId, adminId);
+    return this.adminService.restorePost(postId, actorId(req));
   }
 
-  //TODO ==================== AUDIT LOGS ====================
+  //* ==================== AUDIT LOGS ====================
+  @RequireModerator()
   @Get('audit-logs')
-  async getAuditLogs(@Query() filters: AdminFilters) {
-    const processedFilters = {
-      ...filters,
-      dateFrom: filters.dateFrom ? new Date(filters.dateFrom) : undefined,
-      dateTo: filters.dateTo ? new Date(filters.dateTo) : undefined,
-    };
-    return this.adminService.getAuditLogs(processedFilters);
+  async getAuditLogs(@Query() filters: AdminAuditFilterDto) {
+    return this.adminService.getAuditLogs(filters);
   }
 
-  //TODO ==================== SYSTEM HEALTH ====================
+  //* ==================== SYSTEM HEALTH ====================
+  @RequireModerator()
   @Get('health')
+  @HealthCheck()
   getSystemHealth() {
-    return {
-      status: 'healthy',
-      timestamp: new Date().toISOString(),
-      uptime: process.uptime(),
-      memory: process.memoryUsage(),
-      database: 'connected',
-    };
+    return this.health.check([() => this.db.pingCheck('database')]);
   }
 }

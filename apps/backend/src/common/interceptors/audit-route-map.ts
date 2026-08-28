@@ -211,7 +211,11 @@ export const AUDIT_ROUTE_MAP: Record<string, RouteAuditEntry> = {
   },
   'DELETE admin/posts/:id': {
     resource: AuditResource.ADMIN,
-    action: AuditAction.POST_DELETED_BY_ADMIN,
+    action: AuditAction.POST_HIDDEN_BY_ADMIN,
+  },
+  'DELETE admin/posts/:id/purge': {
+    resource: AuditResource.ADMIN,
+    action: AuditAction.POST_PURGED_BY_ADMIN,
   },
   'POST admin/posts/:id/restore': {
     resource: AuditResource.ADMIN,

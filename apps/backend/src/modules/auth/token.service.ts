@@ -33,8 +33,14 @@ export class TokenService {
     userId: string,
     role: string,
     isBanned: boolean,
+    isModerator: boolean = false,
   ): Promise<string> {
-    const payload = { sub: userId, role: role, isBanned: isBanned };
+    const payload = {
+      sub: userId,
+      role: role,
+      isBanned: isBanned,
+      isModerator: isModerator,
+    };
     return this.jwt.signAsync(payload, { expiresIn: '15m' });
   }
 
@@ -107,6 +113,7 @@ export class TokenService {
           id: true,
           role: true,
           isBanned: true,
+          isModerator: true,
         },
       },
       relations: ['user'],
@@ -151,6 +158,7 @@ export class TokenService {
       token: newCompound.token,
       role,
       isBanned: candidate.user.isBanned,
+      isModerator: candidate.user.isModerator,
       expiresAt: newCompound.expiresAt,
       userId: candidate.user.id,
     };
