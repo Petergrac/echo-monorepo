@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ArcjetModule, detectBot, fixedWindow, shield } from '@arcjet/nest';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -19,7 +19,7 @@ import { ChatModule } from './modules/chat/chat.module';
 import { SearchModule } from './modules/search/search.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
-import { SentryGlobalFilter, SentryModule } from '@sentry/nestjs/setup';
+import { SentryModule } from '@sentry/nestjs/setup';
 import { RedisModule } from './common/redis/redis.module';
 
 @Module({
@@ -94,10 +94,6 @@ import { RedisModule } from './common/redis/redis.module';
     UploadsModule,
   ],
   providers: [
-    {
-      provide: APP_FILTER,
-      useClass: SentryGlobalFilter, //? Must start before all other filters
-    },
     {
       provide: APP_GUARD,
       useClass: CustomArcjetGuard,

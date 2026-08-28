@@ -145,7 +145,18 @@ export class ChatController {
     @Body('content') content: string,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    return this.messagesService.editMessage(messageId, userId, content);
+    const message = await this.messagesService.editMessage(
+      messageId,
+      userId,
+      content,
+    );
+    if (message) {
+      this.chatGateway.broadcastMessageEdited(
+        message.conversationId,
+        message,
+      );
+    }
+    return message;
   }
 
   @HttpCode(HttpStatus.OK)

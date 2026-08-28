@@ -598,7 +598,7 @@ export class MessagesService {
     messageId: string,
     userId: string,
     newContent: string,
-  ): Promise<Message | null> {
+  ): Promise<MessageResponseDto | null> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -648,7 +648,10 @@ export class MessagesService {
       await queryRunner.commitTransaction();
 
       this.logger.log(`Message ${messageId} edited by user ${userId}`);
-      return this.getMessageWithRelations(messageId);
+      const fullMessage = await this.getMessageWithRelations(messageId);
+      return plainToInstance(MessageResponseDto, fullMessage, {
+        excludeExtraneousValues: true,
+      });
     } catch (error) {
       await queryRunner.rollbackTransaction();
       this.logger.error(`Error editing message: ${error.message}`);

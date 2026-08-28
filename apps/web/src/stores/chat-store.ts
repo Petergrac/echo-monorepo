@@ -312,6 +312,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
       applyMessageDeleted(data.conversationId, data.messageId);
     });
 
+    socket.on("message_edited", (data) => {
+      const edited = mapMessage(data.message);
+      upsertMessage(data.conversationId, edited);
+
+      //* Keep the conversation-list preview in sync if the edited message is
+      //* the last one shown there — otherwise it only catches up on refetch.
+      const conversations = get().conversations;
+      const conversationIndex = conversations.findIndex(
+        (c) => c.id === data.conversationId,
+      );
+      if (
+        conversationIndex > -1 &&
+        conversations[conversationIndex].lastMessage?.id === edited.id
+      ) {
+        set(
+          produce((state: ChatState) => {
+            state.conversations[conversationIndex].lastMessage = edited;
+          }),
+        );
+      }
+    });
+
     socket.on("conversation_updated", (conversation) => {
       get().addOrUpdateConversation(conversation);
     });

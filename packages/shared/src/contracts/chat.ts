@@ -147,5 +147,6 @@ export interface ChatServerToClientEvents {
   };
   messages_read: { conversationId: string; userId: string; messageIds: string[] };
   message_deleted: { conversationId: string; messageId: string };
+  message_edited: { conversationId: string; message: MessageDto };
   error: { message: string };
 }

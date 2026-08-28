@@ -40,11 +40,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     finalHeaders.set("Cookie", cookieString);
   }
 
+  //* Bound every SSR prefetch — a hung backend must not hang the whole route
+  //* render forever. Callers treat a rejected fetch as "skip hydration, let
+  //* the client hook fetch instead" (see prefetch.ts's try/catch usage).
   const res = await fetch(`${getServerApiBaseUrl()}${path}`, {
     ...init,
     headers: finalHeaders,
     cache: "no-store",
     credentials: "include",
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!res.ok) {

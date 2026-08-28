@@ -286,6 +286,18 @@ export class ChatGateway
     });
   }
 
+  /**
+   * Same reasoning as broadcastMessageDeleted: an edit is a REST mutation
+   * (PATCH messages/:id), so without this the other participant only sees the
+   * new content on their next refetch, not live.
+   */
+  broadcastMessageEdited(conversationId: string, message: MessageDto): void {
+    this.server.to(`conversation:${conversationId}`).emit('message_edited', {
+      conversationId,
+      message,
+    });
+  }
+
   //TODO ==================== TYPING INDICATOR ====================
   @SubscribeMessage('typing_start')
   handleTypingStart(

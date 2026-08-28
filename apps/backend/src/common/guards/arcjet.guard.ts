@@ -27,8 +27,28 @@ export class CustomArcjetGuard implements CanActivate {
     //TODO ============ EXTRACT USER ID FROM CONTEXT
     const req = context.switchToHttp().getRequest<Request>();
     const userId = this.extractUserId(req);
+    //* Spreading the raw Express `Request` (`...req`) previously copied its
+    //* `socket` — a real `net.Socket` with a circular `parser -> socket` back-
+    //* reference — into this plain object. Arcjet's own `socket` field only
+    //* wants `{ remoteAddress, encrypted }` (see ArcjetNestRequest), so pass
+    //* just that instead of the live object; anything downstream that tries
+    //* to JSON-serialize this (e.g. the global exception filter, if a later
+    //* handler throws) would otherwise crash with "Converting circular
+    //* structure to JSON".
     const arcjetReq: ArcjetNestRequest = {
-      ...req,
+      headers: req.headers as Record<string, string | string[] | undefined>,
+      method: req.method,
+      url: req.url,
+      body: req.body,
+      ip: req.ip,
+      protocol: req.protocol,
+      host: req.hostname,
+      socket: {
+        remoteAddress: req.socket?.remoteAddress,
+        encrypted: req.socket && 'encrypted' in req.socket
+          ? Boolean((req.socket as { encrypted?: boolean }).encrypted)
+          : false,
+      },
       id: userId ?? '',
     };
     const decision: ArcjetDecision = await this.arcjet.protect(arcjetReq);
