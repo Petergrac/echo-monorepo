@@ -15,7 +15,7 @@ export default async function AdminLayout({
   const { isAdmin } = await getServerRole();
 
   return (
-    <div className="flex flex-col w-full pt-4">
+    <div className="flex flex-col w-full max-w-6xl mx-auto pt-4">
       <div className="px-4 pb-4">
         <h1 className="text-xl font-bold">Admin</h1>
         <nav className="flex gap-4 mt-3 border-b pb-3 text-sm">
