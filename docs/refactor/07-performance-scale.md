@@ -150,8 +150,23 @@ global `AuditTrailInterceptor`.
 
 - [x] `AuditTrailInterceptor` logs `Logger.debug` timing (method, path, status, durationMs) for
       **every** request, mutating or not — covers feed/post-view GETs as well as mutations.
-- [ ] No before/after numbers captured yet, and no query-count assertion test was added for the
-      fan-out path — deferred; see Notes below.
+- [x] **Query-count regression test added**: `modules/notifications/queue/
+      notifications.processor.spec.ts` asserts the fan-out job issues exactly one bulk `INSERT`
+      per 500-follower batch (not one per follower) and exactly one `SELECT` per batch —
+      proven with a 5-follower case and a 600-follower/2-batch case. Required adding a Jest
+      `moduleNameMapper` stub for `@nestjs/bullmq` (`src/test/mocks/nestjs-bullmq.mock.ts`) —
+      that package ships pure ESM (`"type": "module"`) with no CJS build, which Jest's default
+      CJS transform can't `require()`; the stub unblocked this spec and, as a side effect,
+      several previously-crashing suites that only failed on the same import (their own
+      pre-existing zero-mock scaffolding is a separate, still-open issue).
+- [x] **Live-verified against the running dev stack** (Postgres + Redis + `pnpm dev`, not a fresh
+      `docker compose up` — see Notes): signup/login, post create (returned in <400ms, fan-out job
+      completed asynchronously per `bull:notifications:completed`), like/unlike (audit rows show
+      `POST_LIKED`/`POST_UNLIKED` correctly resolved from the same route via the `@Audit()`
+      response-status resolver; `post_likes:v:{postId}` bumped 1→2 across the toggle, the old
+      versioned key aged out untouched, the new one served a correctly-empty list), notifications
+      list caching, and both trending (shared global key, no `userId`) and discover (per-viewer
+      key) feed caching populating as designed. Test fixtures (post, user) cleaned up after.
 
 ## Acceptance criteria
 

@@ -16,6 +16,8 @@ export interface NotificationMetadata {
 @Entity()
 @Index(['recipient', 'read', 'createdAt'])
 @Index(['recipient', 'type', 'createdAt'])
+@Index(['recipient', 'createdAt']) //? For getUserNotifications' plain, unfiltered list
+@Index(['conversationId']) //? For markConversationNotificationsAsRead's filter
 export class Notification extends CoreEntity {
   /** Non-null idempotency key — see common/utils/notification-dedupe-key.ts for why
    * this exists instead of a unique constraint on the nullable FK columns. */

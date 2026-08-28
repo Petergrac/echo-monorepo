@@ -5,7 +5,8 @@ import { User } from '../../auth/entities/user.entity';
 
 @Entity()
 @Index(['post', 'user'], { unique: true }) //* Prevent duplicate likes
-@Index(['createdAt']) //* For chronological sorting
+@Index(['post', 'createdAt']) //* For a post's likes list (getPostLikes)
+@Index(['user', 'createdAt']) //* For a user's liked-posts list (getUserLikedPosts)
 export class Like extends CoreEntity {
   @Column()
   userId: string;

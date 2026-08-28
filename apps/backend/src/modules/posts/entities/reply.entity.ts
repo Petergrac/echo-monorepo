@@ -8,6 +8,7 @@ import { Mention } from './mention.entity';
 @Entity()
 @Index(['post', 'createdAt']) //? For post replies sorting
 @Index(['author', 'createdAt']) //? For user's reply history
+@Index(['parentReply', 'createdAt']) //? For a reply's own nested replies (getReplyReplies)
 export class Reply extends CoreEntity {
   @Column('text', { nullable: true })
   content: string;

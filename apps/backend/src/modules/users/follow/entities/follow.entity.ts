@@ -4,7 +4,9 @@ import { User } from '../../../auth/entities/user.entity';
 
 @Entity('follows')
 @Unique(['follower', 'following'])
-@Index(['following']) //? For "who follows user X" lookups
+@Index(['following', 'createdAt']) //? For a user's followers list (getUserFollowers)
+@Index(['follower', 'createdAt']) //? For a user's following list (getUserFollowing)
+@Index(['following', 'id']) //? For the notification fan-out's keyset scan over followers
 export class Follow extends CoreEntity {
   //* The user who follows another user
   @ManyToOne(() => User, (user) => user.following, {

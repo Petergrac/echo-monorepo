@@ -114,6 +114,9 @@
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"
     },
+    "moduleNameMapper": {
+      "^@nestjs/bullmq$": "<rootDir>/test/mocks/nestjs-bullmq.mock.ts"
+    },
     "collectCoverageFrom": [
       "**/*.(t|j)s"
     ],

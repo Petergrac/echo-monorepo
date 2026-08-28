@@ -68,10 +68,10 @@ export class EngagementService {
       await this.cacheService.del(`post:${postId}`);
       await this.cacheService.bumpVersion(`post_likes:v:${postId}`);
       await this.cacheService.bumpVersion(`user_likes:v:${userId}`);
-      //* 1. Check if post exists
+      //* 1. Check if post exists — authorId is a plain column, no author join needed.
       const post = await this.postRepo.findOne({
         where: { id: postId },
-        relations: ['author'],
+        select: { id: true, authorId: true },
       });
       if (!post) throw new NotFoundException('Post not found');
       //* 2. Check for existing like
@@ -253,10 +253,10 @@ export class EngagementService {
       //* 0.Invalidate the cached post and bump the bookmark list version.
       await this.cacheService.del(`post:${postId}`);
       await this.cacheService.bumpVersion(`user_bookmarks:v:${userId}`);
-      //* 1. Check if post exists
+      //* 1. Check if post exists — authorId isn't used here (bookmarks don't notify).
       const post = await this.postRepo.findOne({
         where: { id: postId },
-        relations: ['author'],
+        select: { id: true },
       });
       if (!post) throw new NotFoundException('Post not found');
       //* 2. Check for existing bookmark
@@ -503,11 +503,10 @@ export class EngagementService {
     try {
       //* 0.Invalidate the cached post
       await this.cacheService.del(`post:${postId}`);
-      //* 1. Check if post exists
+      //* 1. Check if post exists — authorId is a plain column, no author join needed.
       const post = await this.postRepo.findOne({
         where: { id: postId },
         select: { id: true, authorId: true },
-        relations: ['author'],
       });
       if (!post) throw new NotFoundException('Post not found');
       //* 2. Validate parent reply if provided
@@ -879,10 +878,10 @@ export class EngagementService {
     await this.cacheService.bumpVersion(`post_reposts:v:${postId}`);
     await this.cacheService.bumpVersion(`user_reposts:v:${userId}`);
     try {
-      //* 1. Check if post exists
+      //* 1. Check if post exists — authorId is a plain column, no author join needed.
       const originalPost = await this.postRepo.findOne({
         where: { id: postId },
-        relations: ['author'],
+        select: { id: true, authorId: true },
       });
       if (!originalPost) throw new NotFoundException('Post not found');
 
