@@ -24,6 +24,7 @@ import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 import { NOTIFICATIONS_QUEUE } from '../../../common/queue/queue.module';
 import { isUniqueViolation } from '../../../common/utils/db-errors';
 import { buildNotificationDedupeKey } from '../../../common/utils/notification-dedupe-key';
+import { CacheService } from '../../../common/services/cache.service';
 
 export interface CreateNotificationData {
   type: NotificationType;
@@ -52,9 +53,22 @@ export class NotificationsService {
     @Inject(forwardRef(() => NotificationsGateway))
     private readonly notificationGateway: NotificationsGateway,
     private readonly preferenceService: NotificationPreferenceService,
+    private readonly cacheService: CacheService,
     @InjectQueue(NOTIFICATIONS_QUEUE)
     private readonly notificationsQueue: Queue,
   ) {}
+
+  /** One version key covers both the list and the unread count — every write below
+   * that changes one changes the other. */
+  private notificationsVersionKey(userId: string): string {
+    return `user_notifications:v:${userId}`;
+  }
+
+  /** Exposed for NotificationsProcessor's fan-out path, which bulk-inserts directly
+   * (not through `createNotification`) and needs to bump each recipient in its own loop. */
+  bumpNotificationsCache(userId: string): Promise<void> {
+    return this.cacheService.bumpVersion(this.notificationsVersionKey(userId));
+  }
 
   //* Enqueue a single engagement-style notification (like/reply/repost/follow) — the
   //* request path returns as soon as this resolves; the actual write + WS emit happen
@@ -120,6 +134,7 @@ export class NotificationsService {
       });
 
       const savedNotification = await this.notificationRepo.save(notification);
+      await this.bumpNotificationsCache(data.recipientId);
 
       this.logger.log(
         `Created ${data.type} notification for user: ${data.recipientId}`,
@@ -170,24 +185,34 @@ export class NotificationsService {
       //* 2. Calculate pagination
       const skip = (page - 1) * limit;
 
-      //* 3. Get notifications with relations
-      const [notifications, total] = await this.notificationRepo.findAndCount({
-        where: { recipient: { id: userId } },
-        relations: ['actor', 'post', 'reply', 'reply.author'],
-        order: { createdAt: 'DESC' },
-        skip,
-        take: limit,
-      });
+      //* 3. Get notifications with relations — cached (version-invalidated by every
+      //*    write in this service that changes a user's notifications).
+      return await this.cacheService.getOrSetVersioned(
+        `user_notifications_list:${userId}:p${page}:l${limit}`,
+        this.notificationsVersionKey(userId),
+        300,
+        async () => {
+          const [notifications, total] =
+            await this.notificationRepo.findAndCount({
+              where: { recipient: { id: userId } },
+              relations: ['actor', 'post', 'reply', 'reply.author'],
+              order: { createdAt: 'DESC' },
+              skip,
+              take: limit,
+            });
 
-      //* 4. Calculate pagination info
-      const pagination: PageMeta = buildPageMeta({ page, limit, total });
+          const pagination: PageMeta = buildPageMeta({ page, limit, total });
 
-      return {
-        notifications: plainToInstance(NotificationResponseDto, notifications, {
-          excludeExtraneousValues: true,
-        }),
-        pagination,
-      };
+          return {
+            notifications: plainToInstance(
+              NotificationResponseDto,
+              notifications,
+              { excludeExtraneousValues: true },
+            ),
+            pagination,
+          };
+        },
+      );
     } catch (error) {
       this.logger.error(`Error getting user notifications: ${error.message}`);
       throw error;
@@ -226,6 +251,7 @@ export class NotificationsService {
       );
 
       await queryRunner.commitTransaction();
+      await this.cacheService.bumpVersion(this.notificationsVersionKey(userId));
 
       //* 3. Return updated notification
       const updatedNotification = await this.notificationRepo.findOne({
@@ -273,6 +299,7 @@ export class NotificationsService {
       );
 
       await queryRunner.commitTransaction();
+      await this.cacheService.bumpVersion(this.notificationsVersionKey(userId));
 
       const updatedCount = updateResult.affected || 0;
       this.logger.log(
@@ -309,6 +336,7 @@ export class NotificationsService {
     );
 
     if (result.affected) {
+      await this.cacheService.bumpVersion(this.notificationsVersionKey(userId));
       const unreadCount = await this.getUnreadCount(userId);
       this.notificationGateway
         .pushUnreadCount(userId, unreadCount)
@@ -327,15 +355,19 @@ export class NotificationsService {
         throw new NotFoundException('User not found');
       }
 
-      //* 2. Count unread notifications
-      const count = await this.notificationRepo.count({
-        where: {
-          recipient: { id: userId },
-          read: false,
-        },
-      });
-
-      return count;
+      //* 2. Count unread notifications — cached under the same version as the list.
+      return await this.cacheService.getOrSetVersioned(
+        `user_notifications_unread:${userId}`,
+        this.notificationsVersionKey(userId),
+        300,
+        () =>
+          this.notificationRepo.count({
+            where: {
+              recipient: { id: userId },
+              read: false,
+            },
+          }),
+      );
     } catch (error) {
       this.logger.error(`Error getting unread count: ${error.message}`);
       throw error;
@@ -372,6 +404,7 @@ export class NotificationsService {
         id: notificationId,
       });
       await queryRunner.commitTransaction();
+      await this.cacheService.bumpVersion(this.notificationsVersionKey(userId));
     } catch (error) {
       await queryRunner.rollbackTransaction();
       console.log(error);
@@ -392,6 +425,7 @@ export class NotificationsService {
       const result = await this.notificationRepo.softDelete({
         recipient: { id: userId },
       });
+      await this.cacheService.bumpVersion(this.notificationsVersionKey(userId));
 
       //* 3. Alert websocket
       this.notificationGateway.clearNotifications(userId);

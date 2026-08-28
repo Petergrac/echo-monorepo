@@ -9,6 +9,7 @@ import { PostResponseDto } from '../dto/post-response.dto';
 import { PostStatusService } from './post-status.service';
 import { Follow } from '../../users/follow/entities/follow.entity';
 import { RedisService } from '../../../common/redis/redis.service';
+import { CacheService } from '../../../common/services/cache.service';
 import type { Cursor, CursorPage, ScoreCursor } from '@echo/shared';
 import { encodeCursor } from '@echo/shared';
 import {
@@ -48,6 +49,7 @@ export class FeedService {
     @InjectRepository(Follow) private readonly followRepo: Repository<Follow>,
     private readonly postStatusService: PostStatusService,
     private readonly redisService: RedisService,
+    private readonly cacheService: CacheService,
   ) {}
 
   //todo ==================== ALGORITHMIC FEED (FOR YOU) ====================
@@ -169,6 +171,15 @@ export class FeedService {
     limit: number = 20,
     timeframe: 'day' | 'week' = 'week',
   ): Promise<CursorPage<PostResponseDto>> {
+    //* Query has no viewer-specific filter at all — fully shared across every viewer.
+    //* Cache the page (minus per-viewer status) with a short flat TTL; the score is
+    //* time-decaying regardless of writes, so TTL — not a version bump — is the
+    //* correct invalidation mechanism here.
+    const page = await this.cacheService.get<CursorPage<PostResponseDto>>(
+      `trending:${timeframe}:${cursor ?? 'first'}:l${limit}`,
+    );
+    if (page) return this.withLiveStatus(page, userId);
+
     const timeWindow = new Date();
     timeWindow.setHours(
       timeWindow.getHours() - (timeframe === 'day' ? 24 : 168),
@@ -195,35 +206,29 @@ export class FeedService {
       ]),
     );
 
-    const postInfo = entities.map((post) => ({
-      postId: post.id,
-      authorId: post.authorId,
-    }));
-    for (const info of postInfo) {
-      this.bufferViewIncrement(info.postId, userId, info.authorId);
-    }
-    const statusMap = await this.postStatusService.getPostsStatus(
-      postInfo,
-      userId,
-    );
-
     const rows = entities.map((post) => ({
       post,
       score: scoreById.get(post.id) ?? 0,
     }));
 
-    return buildCursorPage(
+    const freshPage = buildCursorPage(
       rows,
       limit,
-      (row) => ({
-        ...plainToInstance(PostResponseDto, row.post, {
+      (row) =>
+        plainToInstance(PostResponseDto, row.post, {
           excludeExtraneousValues: true,
           exposeUnsetFields: false,
         }),
-        ...statusMap[row.post.id],
-      }),
       (row) => ({ score: row.score, id: row.post.id }),
     );
+
+    await this.cacheService.set(
+      `trending:${timeframe}:${cursor ?? 'first'}:l${limit}`,
+      freshPage,
+      30,
+    );
+
+    return this.withLiveStatus(freshPage, userId);
   }
 
   //todo ==================== DISCOVER FEED ====================
@@ -232,6 +237,15 @@ export class FeedService {
     cursor?: string,
     limit: number = 20,
   ): Promise<CursorPage<PostResponseDto>> {
+    //* Per-viewer (excludes own posts + followed authors), so no global cache and no
+    //* version key — a new public post from anyone would need to bump every other
+    //* user's version, which is worse than any fan-out. Short flat TTL instead;
+    //* discover staleness is low-stakes.
+    const cacheKey = `discover:${userId}:${cursor ?? 'first'}:l${limit}`;
+    const cached =
+      await this.cacheService.get<CursorPage<PostResponseDto>>(cacheKey);
+    if (cached) return this.withLiveStatus(cached, userId);
+
     const decodedCursor = decodeRequestCursor<Cursor>(cursor);
 
     const qb = this.postRepo
@@ -252,7 +266,10 @@ export class FeedService {
     applyCreatedAtCursor(qb, 'post', decodedCursor, limit);
     const posts = await qb.getMany();
 
-    return this.toStatusedCursorPage(posts, userId, limit);
+    const freshPage = this.buildPlainCursorPage(posts, limit);
+    await this.cacheService.set(cacheKey, freshPage, 60);
+
+    return this.withLiveStatus(freshPage, userId);
   }
 
   //todo ==================== FOLLOWING FEED ====================
@@ -261,43 +278,61 @@ export class FeedService {
     cursor?: string,
     limit: number = 20,
   ): Promise<CursorPage<PostResponseDto>> {
-    const decodedCursor = decodeRequestCursor<Cursor>(cursor);
-    const followingIds = await this.getFollowingIds(userId);
+    //* Version-invalidated: a new post only needs to invalidate its author's
+    //* followers' feed versions, and NotificationsProcessor.handleFanOut already loops
+    //* over exactly those followers to insert notifications — it bumps this version in
+    //* that same loop, no new fan-out mechanism. toggleFollow bumps the acting user's
+    //* own version (their followed-author set changed).
+    const freshPage = await this.cacheService.getOrSetVersioned(
+      `following:${userId}:${cursor ?? 'first'}:l${limit}`,
+      `following_feed:v:${userId}`,
+      300,
+      async () => {
+        const decodedCursor = decodeRequestCursor<Cursor>(cursor);
+        const followingIds = await this.getFollowingIds(userId);
 
-    const qb = this.postRepo
-      .createQueryBuilder('post')
-      .leftJoinAndSelect('post.author', 'author')
-      .leftJoinAndSelect('post.media', 'media')
-      .andWhere('post.deletedAt IS NULL');
+        const qb = this.postRepo
+          .createQueryBuilder('post')
+          .leftJoinAndSelect('post.author', 'author')
+          .leftJoinAndSelect('post.media', 'media')
+          .andWhere('post.deletedAt IS NULL');
 
-    if (followingIds.length === 0) {
-      qb.where('post.authorId = :userId', { userId }).andWhere(
-        'post.visibility IN (:...visibilities)',
-        { visibilities: [PostVisibility.PUBLIC, PostVisibility.FOLLOWERS] },
-      );
-    } else {
-      qb.where('post.authorId IN (:...followingIds)', {
-        followingIds,
-      }).andWhere('post.visibility IN (:...visibilities)', {
-        visibilities: [PostVisibility.PUBLIC, PostVisibility.FOLLOWERS],
-      });
-    }
+        if (followingIds.length === 0) {
+          qb.where('post.authorId = :userId', { userId }).andWhere(
+            'post.visibility IN (:...visibilities)',
+            { visibilities: [PostVisibility.PUBLIC, PostVisibility.FOLLOWERS] },
+          );
+        } else {
+          qb.where('post.authorId IN (:...followingIds)', {
+            followingIds,
+          }).andWhere('post.visibility IN (:...visibilities)', {
+            visibilities: [PostVisibility.PUBLIC, PostVisibility.FOLLOWERS],
+          });
+        }
 
-    applyCreatedAtCursor(qb, 'post', decodedCursor, limit);
-    const posts = await qb.getMany();
+        applyCreatedAtCursor(qb, 'post', decodedCursor, limit);
+        const posts = await qb.getMany();
 
-    return this.toStatusedCursorPage(posts, userId, limit);
+        return this.buildPlainCursorPage(posts, limit);
+      },
+    );
+
+    return this.withLiveStatus(freshPage, userId);
   }
 
-  //todo ==================== SHARED: STATUS + VIEW BUFFERING + PAGE BUILD ====================
-  private async toStatusedCursorPage(
-    posts: Post[],
+  //* Merges live per-viewer status onto a page whose items were cached WITHOUT status
+  //* fields (trending is shared across viewers — baking status in would leak one
+  //* viewer's like state into another's response; discover/following would go stale
+  //* on the viewer's own actions since nothing bumps their cache for that). Also runs
+  //* view-count buffering on every serve, cache hit or miss — a cached response is
+  //* still a genuine impression.
+  private async withLiveStatus(
+    page: CursorPage<PostResponseDto>,
     userId: string,
-    limit: number,
   ): Promise<CursorPage<PostResponseDto>> {
-    const postInfo = posts.map((post) => ({
-      postId: post.id,
-      authorId: post.authorId,
+    const postInfo = page.items.map((item) => ({
+      postId: item.id,
+      authorId: item.author.id,
     }));
     for (const info of postInfo) {
       this.bufferViewIncrement(info.postId, userId, info.authorId);
@@ -306,17 +341,27 @@ export class FeedService {
       postInfo,
       userId,
     );
+    return {
+      ...page,
+      items: page.items.map((item) => ({ ...item, ...statusMap[item.id] })),
+    };
+  }
 
+  //todo ==================== SHARED: PLAIN (STATUS-FREE) PAGE BUILD ====================
+  //* Builds a createdAt-cursored page with no per-viewer status fields — cacheable as-is;
+  //* callers merge live status via withLiveStatus() after a cache hit or miss.
+  private buildPlainCursorPage(
+    posts: Post[],
+    limit: number,
+  ): CursorPage<PostResponseDto> {
     return buildCursorPage(
       posts,
       limit,
-      (post) => ({
-        ...plainToInstance(PostResponseDto, post, {
+      (post) =>
+        plainToInstance(PostResponseDto, post, {
           excludeExtraneousValues: true,
           exposeUnsetFields: false,
         }),
-        ...statusMap[post.id],
-      }),
       (post) => ({ createdAt: post.createdAt.toISOString(), id: post.id }),
     );
   }

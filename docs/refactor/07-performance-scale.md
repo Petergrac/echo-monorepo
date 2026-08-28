@@ -107,8 +107,38 @@ global `AuditTrailInterceptor`.
       (`post:${postId}:viewer:${userId}` never matched what `posts.service.ts` actually caches,
       `post:${postId}`) — corrected to the real key. The `userposts:${username}:viewer:${userId}`
       invalidation calls were dead code (no `.set()` anywhere ever wrote that key) — deleted.
-- [ ] Feed/trending caching beyond what Phase 5 already built, and profile-cache invalidation on
-      follow-count changes, are not part of this pass — no regression, just not newly added.
+- [x] **Version-invalidated caching added across every list/detail read path** with a
+      single-key write-side trigger: `CacheService.getOrSetVersioned`/`bumpVersion` (a write
+      bumps a per-entity counter instead of enumerating/deleting keys; reads key off
+      `base:v{version}`, so a bump just makes the old versioned key unreachable — it ages out via
+      its own TTL). Covers post-scoped lists (likes/reposts/replies/reply-replies), user-scoped
+      "my X" lists (liked posts/reposts/bookmarks/mentions), notifications (list + unread count,
+      one version key covers both), and followers/following (cached as the target-scoped shared
+      part only — list + each member's own counts — with viewer-relative fields
+      `viewerFollows`/`followsViewer`/`isMutual` always computed live on top, same pattern
+      `posts.service.ts` already used for post viewer-status).
+- [x] **Trending feed cached** (`feed.service.ts::getTrendingFeed`) — the query has no
+      viewer-specific filter at all, so it's cached **globally** (`trending:{timeframe}:{cursor}:
+      l{limit}`, no `userId` in the key) with a short flat TTL (30s), not a version key: the score
+      is time-decaying regardless of writes, so TTL is the correct invalidation mechanism, not an
+      event-driven bump.
+- [x] **Discover feed cached** (`getDiscoverFeed`) — per-viewer (excludes own posts + followed
+      authors), so no global cache and no version key (a new public post from anyone would need
+      to bump every other user's version — worse than any follower fan-out). Cached per
+      `(userId, cursor, limit)` with a short flat TTL (60s); discover staleness is low-stakes.
+- [x] **Following feed cached** (`getFollowingFeed`) — version-invalidated
+      (`following_feed:v:{userId}`), bumped for free inside the notification fan-out job's
+      existing per-follower loop (`NotificationsProcessor.handleFanOut` — already iterating a
+      post's followers to insert notifications, no new fan-out mechanism) and by `toggleFollow`
+      for the acting user's own following-feed composition change.
+- [x] **Correctness rule applied to all three feed caches**: none embed per-viewer status
+      (`hasLiked`/`hasBookmarked`/etc.) in the cached payload — trending is shared across viewers
+      (embedding would leak one viewer's like state into another's response) and
+      discover/following would go stale on the viewer's own actions with no bump watching for it.
+      All three cache the query result *minus* status fields (`FeedService.buildPlainCursorPage`)
+      and merge live status + run view-count buffering on every serve, cached or not
+      (`FeedService.withLiveStatus`).
+- [x] Algo ("for you") feed was already cached correctly (ranked id list, 60s TTL) — left as-is.
 
 ## 6. Serialization & query hygiene (OPT-9, OPT-13)
 

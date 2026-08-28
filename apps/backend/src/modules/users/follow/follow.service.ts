@@ -44,6 +44,14 @@ export class FollowService {
     if (target.id === currentUserId)
       throw new ForbiddenException('You cannot follow yourself');
 
+    //* A follow/unfollow only ever changes exactly one follower list (the target's)
+    //* and one following list (the acting user's) — two single-key bumps, no fan-out.
+    //* Also bumps the acting user's following-feed cache — their followed-author set
+    //* (and therefore feed composition) just changed.
+    await this.cacheService.bumpVersion(`user_followers:v:${target.id}`);
+    await this.cacheService.bumpVersion(`user_following:v:${currentUserId}`);
+    await this.cacheService.bumpVersion(`following_feed:v:${currentUserId}`);
+
     const existing = await this.followRepo.findOne({
       where: {
         follower: { id: currentUserId },
@@ -105,60 +113,40 @@ export class FollowService {
     page: number = 1,
     limit: number = 10,
   ) {
-    //* Get all the followers
     const targetUser = await this.userRepo.findOne({
       where: { username },
       select: { id: true, username: true },
     });
-
     if (!targetUser) throw new NotFoundException('User not found');
 
-    const [followRows, totalCount] = await this.followRepo.findAndCount({
-      where: { following: { id: targetUser.id } },
-      relations: ['follower'],
-      order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
-    const followerUsers = followRows.map((f) => f.follower);
-    const followerIds = followerUsers.map((f) => f.id);
-    //* Viewer follow relations
-    const viewerFollows = await this.followRepo.find({
-      where: {
-        follower: { id: viewerId },
-        following: { id: In(followerIds) },
-      },
-      select: {
-        following: { id: true },
-      },
-      relations: ['following'],
-    });
-    const followsViewer = await this.followRepo.find({
-      where: {
-        following: { id: viewerId },
-        follower: { id: In(followerIds) },
-      },
-      select: {
-        follower: { id: true },
-      },
-      relations: ['follower'],
-    });
-    //* Lookup set
+    //* Shared, viewer-independent part is cached (version-invalidated by
+    //* toggleFollow); viewer-relative fields are always computed live on top — same
+    //* pattern posts.service.ts uses for viewer status, so a follow doesn't need to
+    //* invalidate every viewer's cache entry, only the one target-scoped list.
+    const { members, total } = await this.getCachedFollowerList(
+      targetUser.id,
+      page,
+      limit,
+    );
+    const memberIds = members.map((m) => m.id);
+
+    const [viewerFollows, followsViewer] = await Promise.all([
+      this.followRepo.find({
+        where: { follower: { id: viewerId }, following: { id: In(memberIds) } },
+        select: { following: { id: true } },
+        relations: ['following'],
+      }),
+      this.followRepo.find({
+        where: { following: { id: viewerId }, follower: { id: In(memberIds) } },
+        select: { follower: { id: true } },
+        relations: ['follower'],
+      }),
+    ]);
     const viewerFollowingSet = new Set(
       viewerFollows.map((f) => f.following.id),
     );
     const followsViewSet = new Set(followsViewer.map((f) => f.follower.id));
 
-    //* Get followers & following counts in batch
-    const followersCountRows = await this.getFollowersCount(followerIds);
-    const followingCountRows = await this.getFollowingCounts(followerIds);
-
-    const followersCountMap = new Map(
-      followersCountRows.map((r) => [r.userId, Number(r.count)]),
-    );
-    const followingCountMap = new Map(
-      followingCountRows.map((r) => [r.userId, Number(r.count)]),
-    );
     //* Log viewed followers
     await this.auditService.createLog({
       action: AuditAction.PROFILE_VIEWED_FOLLOWERS,
@@ -171,20 +159,63 @@ export class FollowService {
         viewedUserId: targetUser.id,
       },
     });
-    const enrichedFollowers = followerUsers.map((user) => ({
-      ...plainToInstance(UserResponseDto, user, {
-        excludeExtraneousValues: true,
-      }),
-      followersCount: followersCountMap.get(user.id) ?? 0,
-      followingCount: followingCountMap.get(user.id) ?? 0,
-      viewerFollows: viewerFollowingSet.has(user.id),
-      followsViewer: followsViewSet.has(user.id),
-      isMutual: viewerFollowingSet.has(user.id) && followsViewSet.has(user.id),
+
+    const enrichedFollowers = members.map((member) => ({
+      ...member,
+      viewerFollows: viewerFollowingSet.has(member.id),
+      followsViewer: followsViewSet.has(member.id),
+      isMutual:
+        viewerFollowingSet.has(member.id) && followsViewSet.has(member.id),
     }));
     return {
       followers: enrichedFollowers,
-      pagination: buildPageMeta({ page, limit, total: totalCount }),
+      pagination: buildPageMeta({ page, limit, total }),
     };
+  }
+
+  /** Target-scoped shared part of the follower list (no viewer fields) — cached. */
+  private async getCachedFollowerList(
+    targetUserId: string,
+    page: number,
+    limit: number,
+  ) {
+    return this.cacheService.getOrSetVersioned(
+      `user_followers:${targetUserId}:p${page}:l${limit}`,
+      `user_followers:v:${targetUserId}`,
+      300,
+      async () => {
+        const [followRows, total] = await this.followRepo.findAndCount({
+          where: { following: { id: targetUserId } },
+          relations: ['follower'],
+          order: { createdAt: 'DESC' },
+          skip: (page - 1) * limit,
+          take: limit,
+        });
+        const followerUsers = followRows.map((f) => f.follower);
+        const followerIds = followerUsers.map((f) => f.id);
+
+        const [followersCountRows, followingCountRows] = await Promise.all([
+          this.getFollowersCount(followerIds),
+          this.getFollowingCounts(followerIds),
+        ]);
+        const followersCountMap = new Map(
+          followersCountRows.map((r) => [r.userId, Number(r.count)]),
+        );
+        const followingCountMap = new Map(
+          followingCountRows.map((r) => [r.userId, Number(r.count)]),
+        );
+
+        const members = followerUsers.map((user) => ({
+          ...plainToInstance(UserResponseDto, user, {
+            excludeExtraneousValues: true,
+          }),
+          followersCount: followersCountMap.get(user.id) ?? 0,
+          followingCount: followingCountMap.get(user.id) ?? 0,
+        }));
+
+        return { members, total };
+      },
+    );
   }
 
   //* ===================================================
@@ -203,71 +234,91 @@ export class FollowService {
     });
     if (!targetUser) throw new NotFoundException('User not found');
 
-    //* Get following entities
-    const [followingRows, totalCount] = await this.followRepo.findAndCount({
-      where: { follower: { id: targetUser.id } },
-      relations: ['following'],
-      order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
+    //* Shared, viewer-independent part is cached (version-invalidated by
+    //* toggleFollow); viewer-relative fields computed live on top — see
+    //* getUserFollowers for the same pattern.
+    const { members, total } = await this.getCachedFollowingList(
+      targetUser.id,
+      page,
+      limit,
+    );
+    const memberIds = members.map((m) => m.id);
 
-    const followingUsers = followingRows.map((f) => f.following);
-    const followingIds = followingUsers.map((u) => u.id);
-
-    //* Viewer follows these users?
-    const viewerFollows = await this.followRepo.find({
-      where: {
-        follower: { id: viewerId },
-        following: { id: In(followingIds) },
-      },
-      select: { following: { id: true } },
-      relations: ['following'],
-    });
-
-    //* Do these users follow the viewer?
-    const followsViewer = await this.followRepo.find({
-      where: {
-        follower: { id: In(followingIds) },
-        following: { id: viewerId },
-      },
-      select: { follower: { id: true } },
-      relations: ['follower'],
-    });
-
+    const [viewerFollows, followsViewer] = await Promise.all([
+      this.followRepo.find({
+        where: { follower: { id: viewerId }, following: { id: In(memberIds) } },
+        select: { following: { id: true } },
+        relations: ['following'],
+      }),
+      this.followRepo.find({
+        where: { follower: { id: In(memberIds) }, following: { id: viewerId } },
+        select: { follower: { id: true } },
+        relations: ['follower'],
+      }),
+    ]);
     const viewerFollowingSet = new Set(
       viewerFollows.map((f) => f.following.id),
     );
     const followsViewerSet = new Set(followsViewer.map((f) => f.follower.id));
 
-    //* Get counts in batch
-    const followersCountRows = await this.getFollowersCount(followingIds);
-    const followingCountRows = await this.getFollowingCounts(followingIds);
-
-    const followersCountMap = new Map(
-      followersCountRows.map((r) => [r.userId, Number(r.count)]),
-    );
-    const followingCountMap = new Map(
-      followingCountRows.map((r) => [r.userId, Number(r.count)]),
-    );
-
     //* Enrich users
-    const enrichedFollowing = followingUsers.map((user) => ({
-      ...plainToInstance(UserResponseDto, user, {
-        excludeExtraneousValues: true,
-      }),
-      followersCount: followersCountMap.get(user.id) ?? 0,
-      followingCount: followingCountMap.get(user.id) ?? 0,
-      viewerFollows: viewerFollowingSet.has(user.id),
-      followsViewer: followsViewerSet.has(user.id),
+    const enrichedFollowing = members.map((member) => ({
+      ...member,
+      viewerFollows: viewerFollowingSet.has(member.id),
+      followsViewer: followsViewerSet.has(member.id),
       isMutual:
-        viewerFollowingSet.has(user.id) && followsViewerSet.has(user.id),
+        viewerFollowingSet.has(member.id) && followsViewerSet.has(member.id),
     }));
 
     return {
       following: enrichedFollowing,
-      pagination: buildPageMeta({ page, limit, total: totalCount }),
+      pagination: buildPageMeta({ page, limit, total }),
     };
+  }
+
+  /** Target-scoped shared part of the following list (no viewer fields) — cached. */
+  private async getCachedFollowingList(
+    targetUserId: string,
+    page: number,
+    limit: number,
+  ) {
+    return this.cacheService.getOrSetVersioned(
+      `user_following:${targetUserId}:p${page}:l${limit}`,
+      `user_following:v:${targetUserId}`,
+      300,
+      async () => {
+        const [followingRows, total] = await this.followRepo.findAndCount({
+          where: { follower: { id: targetUserId } },
+          relations: ['following'],
+          order: { createdAt: 'DESC' },
+          skip: (page - 1) * limit,
+          take: limit,
+        });
+        const followingUsers = followingRows.map((f) => f.following);
+        const followingIds = followingUsers.map((u) => u.id);
+
+        const [followersCountRows, followingCountRows] = await Promise.all([
+          this.getFollowersCount(followingIds),
+          this.getFollowingCounts(followingIds),
+        ]);
+        const followersCountMap = new Map(
+          followersCountRows.map((r) => [r.userId, Number(r.count)]),
+        );
+        const followingCountMap = new Map(
+          followingCountRows.map((r) => [r.userId, Number(r.count)]),
+        );
+
+        const members = followingUsers.map((user) => ({
+          ...plainToInstance(UserResponseDto, user, {
+            excludeExtraneousValues: true,
+          }),
+          followersCount: followersCountMap.get(user.id) ?? 0,
+          followingCount: followingCountMap.get(user.id) ?? 0,
+        }));
+
+        return { members, total };
+      },
+    );
   }
 
   //todo ==================== PRIVATE METHODS ============

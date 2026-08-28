@@ -13,6 +13,7 @@ import {
 } from '../../notifications/services/notifications.service';
 import { NotificationType } from '../../notifications/entities/notification.entity';
 import { buildPageMeta } from '../../../common/pagination/build-page-meta';
+import { CacheService } from '../../../common/services/cache.service';
 
 @Injectable()
 export class MentionService {
@@ -28,6 +29,7 @@ export class MentionService {
 
     //* Services
     private readonly notificationService: NotificationsService,
+    private readonly cacheService: CacheService,
   ) {}
 
   //TODO ==================== EXTRACT MENTIONS FROM CONTENT ====================
@@ -147,6 +149,12 @@ export class MentionService {
           this.notificationService.enqueueSingle(data),
         ),
       );
+      //* Bump each mentioned user's mention-list version.
+      await Promise.all(
+        batchNotifications.map((data) =>
+          this.cacheService.bumpVersion(`user_mentions:v:${data.recipientId}`),
+        ),
+      );
       this.logger.log(`Created ${mentionedUsers.length} mentions`);
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -168,20 +176,27 @@ export class MentionService {
   //TODO ==================== GET USER MENTIONS ====================
   async getUserMentions(userId: string, page: number = 1, limit: number = 20) {
     try {
-      const [mentions, total] = await this.mentionRepo.findAndCount({
-        where: { mentionedUser: { id: userId } },
-        relations: ['author', 'post', 'reply', 'reply.author'],
-        order: { createdAt: 'DESC' },
-        skip: (page - 1) * limit,
-        take: limit,
-      });
+      return await this.cacheService.getOrSetVersioned(
+        `user_mentions:${userId}:p${page}:l${limit}`,
+        `user_mentions:v:${userId}`,
+        300,
+        async () => {
+          const [mentions, total] = await this.mentionRepo.findAndCount({
+            where: { mentionedUser: { id: userId } },
+            relations: ['author', 'post', 'reply', 'reply.author'],
+            order: { createdAt: 'DESC' },
+            skip: (page - 1) * limit,
+            take: limit,
+          });
 
-      return {
-        mentions: plainToInstance(MentionResponseDto, mentions, {
-          excludeExtraneousValues: true,
-        }),
-        pagination: buildPageMeta({ page, limit, total }),
-      };
+          return {
+            mentions: plainToInstance(MentionResponseDto, mentions, {
+              excludeExtraneousValues: true,
+            }),
+            pagination: buildPageMeta({ page, limit, total }),
+          };
+        },
+      );
     } catch (error) {
       this.logger.error(`Error getting user mentions: ${error.message}`);
       throw error;

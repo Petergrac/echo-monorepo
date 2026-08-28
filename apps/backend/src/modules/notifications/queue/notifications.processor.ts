@@ -18,6 +18,7 @@ import {
 import { NotificationPreferenceService } from '../services/notification-preference.service';
 import { NotificationsGateway } from '../gateway/notifications.gateway';
 import { buildNotificationDedupeKey } from '../../../common/utils/notification-dedupe-key';
+import { CacheService } from '../../../common/services/cache.service';
 
 const FOLLOWER_BATCH_SIZE = 500;
 
@@ -44,6 +45,7 @@ export class NotificationsProcessor extends WorkerHost {
     private readonly notificationsService: NotificationsService,
     private readonly preferenceService: NotificationPreferenceService,
     private readonly notificationGateway: NotificationsGateway,
+    private readonly cacheService: CacheService,
   ) {
     super();
   }
@@ -131,6 +133,11 @@ export class NotificationsProcessor extends WorkerHost {
                 error,
               );
             });
+          await this.notificationsService.bumpNotificationsCache(recipientId);
+          //* This follower's following-feed cache now includes the new post.
+          await this.cacheService.bumpVersion(
+            `following_feed:v:${recipientId}`,
+          );
         }
       }
 

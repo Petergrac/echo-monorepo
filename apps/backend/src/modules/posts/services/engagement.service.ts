@@ -62,8 +62,12 @@ export class EngagementService {
     await queryRunner.startTransaction();
 
     try {
-      //* 0.Invalidate the cached post (likeCount is part of the cached response)
+      //* 0.Invalidate the cached post (likeCount is part of the cached response) and
+      //*   bump the post_likes/user_likes list versions — either branch (like or
+      //*   unlike) changes both lists' membership.
       await this.cacheService.del(`post:${postId}`);
+      await this.cacheService.bumpVersion(`post_likes:v:${postId}`);
+      await this.cacheService.bumpVersion(`user_likes:v:${userId}`);
       //* 1. Check if post exists
       const post = await this.postRepo.findOne({
         where: { id: postId },
@@ -150,25 +154,33 @@ export class EngagementService {
     const post = await this.postRepo.findOneBy({ id: postId });
     if (!post) throw new NotFoundException('Post not found');
 
-    //* 2. Get paginated likes with user details
-    const [likes, total] = await this.likeRepo.findAndCount({
-      where: { post: { id: postId } },
-      relations: ['user'],
-      order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
-    return {
-      likes: plainToInstance(
-        UserResponseDto,
-        likes.map((like) => like.user),
-        {
-          excludeExtraneousValues: true,
-          exposeUnsetFields: false,
-        },
-      ),
-      pagination: buildPageMeta({ page, limit, total }),
-    };
+    //* 2. Get paginated likes with user details (version-invalidated: toggleLike bumps
+    //*    post_likes:v:{postId} instead of this method having to know about the write)
+    return this.cacheService.getOrSetVersioned(
+      `post_likes:${postId}:p${page}:l${limit}`,
+      `post_likes:v:${postId}`,
+      300,
+      async () => {
+        const [likes, total] = await this.likeRepo.findAndCount({
+          where: { post: { id: postId } },
+          relations: ['user'],
+          order: { createdAt: 'DESC' },
+          skip: (page - 1) * limit,
+          take: limit,
+        });
+        return {
+          likes: plainToInstance(
+            UserResponseDto,
+            likes.map((like) => like.user),
+            {
+              excludeExtraneousValues: true,
+              exposeUnsetFields: false,
+            },
+          ),
+          pagination: buildPageMeta({ page, limit, total }),
+        };
+      },
+    );
   }
 
   //TODO ==================== GET USER LIKED POSTS ====================
@@ -177,36 +189,51 @@ export class EngagementService {
     page: number = 1,
     limit: number = 20,
   ) {
-    //* 1.Get all liked posts by this user
-    const [likes, total] = await this.likeRepo.findAndCount({
-      where: { user: { id: userId }, post: { id: Not(IsNull()) } },
-      relations: ['post', 'post.author', 'post.media'],
-      order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
-    //* 2.Get post status for all liked posts
-    const postInfo = likes.map((like) => ({
-      postId: like.post.id,
-      authorId: like.post.authorId,
-    }));
+    //* 1.Get all liked posts by this user — cached (version-invalidated by toggleLike).
+    //*   Viewer status (hasLiked/hasBookmarked/etc.) is deliberately NOT part of the
+    //*   cached blob — it's always computed live, same reasoning as post-status.service.ts.
+    const { items, total } = await this.cacheService.getOrSetVersioned(
+      `user_likes:${userId}:p${page}:l${limit}`,
+      `user_likes:v:${userId}`,
+      300,
+      async () => {
+        const [likes, likeTotal] = await this.likeRepo.findAndCount({
+          where: { user: { id: userId }, post: { id: Not(IsNull()) } },
+          relations: ['post', 'post.author', 'post.media'],
+          order: { createdAt: 'DESC' },
+          skip: (page - 1) * limit,
+          take: limit,
+        });
+        return {
+          total: likeTotal,
+          items: likes.map((like) => ({
+            post: plainToInstance(PostResponseDto, like.post, {
+              excludeExtraneousValues: true,
+            }),
+            postId: like.post.id,
+            authorId: like.post.authorId,
+            likedAt: like.createdAt,
+          })),
+        };
+      },
+    );
+
+    //* 2.Get post status for all liked posts (always live)
     const statusMap = await this.postStatusService.getPostsStatus(
-      postInfo,
+      items.map((item) => ({ postId: item.postId, authorId: item.authorId })),
       userId,
     );
 
-    const posts = likes.map((like) => ({
-      ...plainToInstance(PostResponseDto, like.post, {
-        excludeExtraneousValues: true,
-      }),
-      ...(statusMap[like.post.id] || {
+    const posts = items.map((item) => ({
+      ...item.post,
+      ...(statusMap[item.postId] || {
         hasLiked: true,
         hasBookmarked: false,
         hasReposted: false,
         hasReplied: false,
         isFollowingAuthor: false,
       }),
-      likedAt: like.createdAt, //? Include when user liked it
+      likedAt: item.likedAt, //? Include when user liked it
     }));
 
     return {
@@ -223,8 +250,9 @@ export class EngagementService {
     await queryRunner.startTransaction();
 
     try {
-      //* 0.Invalidate the cached post
+      //* 0.Invalidate the cached post and bump the bookmark list version.
       await this.cacheService.del(`post:${postId}`);
+      await this.cacheService.bumpVersion(`user_bookmarks:v:${userId}`);
       //* 1. Check if post exists
       const post = await this.postRepo.findOne({
         where: { id: postId },
@@ -276,37 +304,52 @@ export class EngagementService {
   //TODO ==================== GET USER BOOKMARKS ====================
   async getUserBookmarks(userId: string, page: number = 1, limit: number = 5) {
     try {
-      //* 1.Get bookmarks and total count
-      const [bookmarks, total] = await this.bookmarkRepo.findAndCount({
-        where: { user: { id: userId }, post: { id: Not(IsNull()) } },
-        relations: ['post', 'post.author', 'post.media'],
-        order: { createdAt: 'DESC' },
-        skip: (page - 1) * limit,
-        take: limit,
-      });
-      //* 2.Get post status for all bookmarked posts
-      const bookmarkInfo = bookmarks.map((bookmark) => ({
-        postId: bookmark.postId,
-        authorId: bookmark.post.authorId,
-      }));
+      //* 1.Get bookmarks and total count — cached (version-invalidated by
+      //*   toggleBookmark). Viewer status stays live, same reasoning throughout.
+      const { items, total } = await this.cacheService.getOrSetVersioned(
+        `user_bookmarks:${userId}:p${page}:l${limit}`,
+        `user_bookmarks:v:${userId}`,
+        300,
+        async () => {
+          const [bookmarks, bookmarkTotal] =
+            await this.bookmarkRepo.findAndCount({
+              where: { user: { id: userId }, post: { id: Not(IsNull()) } },
+              relations: ['post', 'post.author', 'post.media'],
+              order: { createdAt: 'DESC' },
+              skip: (page - 1) * limit,
+              take: limit,
+            });
+          return {
+            total: bookmarkTotal,
+            items: bookmarks.map((bookmark) => ({
+              post: plainToInstance(PostResponseDto, bookmark.post, {
+                excludeExtraneousValues: true,
+                exposeUnsetFields: false,
+              }),
+              postId: bookmark.postId,
+              authorId: bookmark.post.authorId,
+              bookmarkedAt: bookmark.createdAt,
+            })),
+          };
+        },
+      );
+
+      //* 2.Get post status for all bookmarked posts (always live)
       const statusMap = await this.postStatusService.getPostsStatus(
-        bookmarkInfo,
+        items.map((item) => ({ postId: item.postId, authorId: item.authorId })),
         userId,
       );
 
-      const posts = bookmarks.map((bookmark) => ({
-        ...plainToInstance(PostResponseDto, bookmark.post, {
-          excludeExtraneousValues: true,
-          exposeUnsetFields: false,
-        }),
-        ...(statusMap[bookmark.post.id] || {
+      const posts = items.map((item) => ({
+        ...item.post,
+        ...(statusMap[item.postId] || {
           hasLiked: false,
           hasBookmarked: true,
           hasReposted: false,
           hasReplied: false,
           isFollowingAuthor: false,
         }),
-        bookmarkedAt: bookmark.createdAt, //? Include when user bookmarked it
+        bookmarkedAt: item.bookmarkedAt, //? Include when user bookmarked it
       }));
       return {
         posts,
@@ -515,6 +558,15 @@ export class EngagementService {
 
       await queryRunner.commitTransaction();
 
+      //* 7.1 Bump reply list versions — top-level replies invalidate the post's reply
+      //*     list, nested replies also invalidate their parent's reply-replies list.
+      await this.cacheService.bumpVersion(`post_replies:v:${postId}`);
+      if (createReplyDto.parentReplyId) {
+        await this.cacheService.bumpVersion(
+          `reply_replies:v:${createReplyDto.parentReplyId}`,
+        );
+      }
+
       //* 8. Send notification
       await this.notificationService.enqueueSingle({
         type: NotificationType.REPLY,
@@ -623,6 +675,14 @@ export class EngagementService {
 
       await queryRunner.commitTransaction();
 
+      //* 7.1 Bump reply list versions.
+      await this.cacheService.bumpVersion(`post_replies:v:${postId}`);
+      if (updatedReply.parentReplyId) {
+        await this.cacheService.bumpVersion(
+          `reply_replies:v:${updatedReply.parentReplyId}`,
+        );
+      }
+
       //* 8. Send notification
       await this.notificationService.enqueueSingle({
         type: NotificationType.REPLY,
@@ -664,34 +724,41 @@ export class EngagementService {
     const post = await this.postRepo.findOneBy({ id: postId });
     if (!post) throw new NotFoundException('Post not found');
 
-    const queryBuilder = this.replyRepo
-      .createQueryBuilder('reply')
-      .leftJoinAndSelect('reply.author', 'author')
-      .leftJoinAndSelect('reply.media', 'media')
-      //* Sub-query to count direct children
-      .loadRelationCountAndMap(
-        'reply.directDescendantsCount',
-        'reply.replies',
-        'children',
-        (qb) => qb.where('children.parentReplyId IS NOT NULL'),
-      )
-      .where('reply.postId = :postId', { postId })
-      .andWhere('reply.parentReplyId IS NULL') // Only top-level
-      .orderBy('reply.createdAt', 'DESC')
-      .skip((page - 1) * limit)
-      .take(limit);
+    return this.cacheService.getOrSetVersioned(
+      `post_replies:${postId}:p${page}:l${limit}`,
+      `post_replies:v:${postId}`,
+      300,
+      async () => {
+        const queryBuilder = this.replyRepo
+          .createQueryBuilder('reply')
+          .leftJoinAndSelect('reply.author', 'author')
+          .leftJoinAndSelect('reply.media', 'media')
+          //* Sub-query to count direct children
+          .loadRelationCountAndMap(
+            'reply.directDescendantsCount',
+            'reply.replies',
+            'children',
+            (qb) => qb.where('children.parentReplyId IS NOT NULL'),
+          )
+          .where('reply.postId = :postId', { postId })
+          .andWhere('reply.parentReplyId IS NULL') // Only top-level
+          .orderBy('reply.createdAt', 'DESC')
+          .skip((page - 1) * limit)
+          .take(limit);
 
-    const [replies, total] = await queryBuilder.getManyAndCount();
+        const [replies, total] = await queryBuilder.getManyAndCount();
 
-    const newReplies = plainToInstance(ReplyResponseDto, replies, {
-      excludeExtraneousValues: true,
-      exposeUnsetFields: false,
-    });
+        const newReplies = plainToInstance(ReplyResponseDto, replies, {
+          excludeExtraneousValues: true,
+          exposeUnsetFields: false,
+        });
 
-    return {
-      replies: newReplies,
-      pagination: buildPageMeta({ page, limit, total }),
-    };
+        return {
+          replies: newReplies,
+          pagination: buildPageMeta({ page, limit, total }),
+        };
+      },
+    );
   }
 
   //TODO ==================== GET REPLY REPLIES ====================
@@ -701,25 +768,35 @@ export class EngagementService {
     if (!parentReply) throw new NotFoundException('Parent reply not found');
 
     //* 2. Get nested replies with their own child counts
-    const queryBuilder = this.replyRepo
-      .createQueryBuilder('reply')
-      .leftJoinAndSelect('reply.author', 'author')
-      .leftJoinAndSelect('reply.media', 'media')
-      .loadRelationCountAndMap('reply.directDescendantsCount', 'reply.replies')
-      .where('reply.parentReplyId = :replyId', { replyId })
-      .orderBy('reply.createdAt', 'ASC')
-      .skip((page - 1) * limit)
-      .take(limit);
+    return this.cacheService.getOrSetVersioned(
+      `reply_replies:${replyId}:p${page}:l${limit}`,
+      `reply_replies:v:${replyId}`,
+      300,
+      async () => {
+        const queryBuilder = this.replyRepo
+          .createQueryBuilder('reply')
+          .leftJoinAndSelect('reply.author', 'author')
+          .leftJoinAndSelect('reply.media', 'media')
+          .loadRelationCountAndMap(
+            'reply.directDescendantsCount',
+            'reply.replies',
+          )
+          .where('reply.parentReplyId = :replyId', { replyId })
+          .orderBy('reply.createdAt', 'ASC')
+          .skip((page - 1) * limit)
+          .take(limit);
 
-    const [replies, total] = await queryBuilder.getManyAndCount();
+        const [replies, total] = await queryBuilder.getManyAndCount();
 
-    return {
-      replies: plainToInstance(ReplyResponseDto, replies, {
-        excludeExtraneousValues: true,
-        exposeUnsetFields: true,
-      }),
-      pagination: buildPageMeta({ page, limit, total }),
-    };
+        return {
+          replies: plainToInstance(ReplyResponseDto, replies, {
+            excludeExtraneousValues: true,
+            exposeUnsetFields: true,
+          }),
+          pagination: buildPageMeta({ page, limit, total }),
+        };
+      },
+    );
   }
   //TODO ==================== DELETE REPLY ====================
   async deleteReply(replyId: string, userId: string) {
@@ -768,6 +845,16 @@ export class EngagementService {
       await queryRunner.manager.softDelete(Reply, replyId);
       await queryRunner.commitTransaction();
 
+      //* 5. Bump reply list versions. Always bump the post's reply list — even a
+      //*    nested reply's deletion changes its parent's directDescendantsCount
+      //*    there — plus the parent's own reply-replies list if this was nested.
+      await this.cacheService.bumpVersion(`post_replies:v:${reply.post.id}`);
+      if (reply.parentReplyId) {
+        await this.cacheService.bumpVersion(
+          `reply_replies:v:${reply.parentReplyId}`,
+        );
+      }
+
       return { message: 'Reply deleted successfully' };
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -786,8 +873,11 @@ export class EngagementService {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
-    //* 0.Invalidate the cached post (repostCount is part of the cached response)
+    //* 0.Invalidate the cached post (repostCount is part of the cached response) and
+    //*   bump the post_reposts/user_reposts list versions.
     await this.cacheService.del(`post:${postId}`);
+    await this.cacheService.bumpVersion(`post_reposts:v:${postId}`);
+    await this.cacheService.bumpVersion(`user_reposts:v:${userId}`);
     try {
       //* 1. Check if post exists
       const originalPost = await this.postRepo.findOne({
@@ -898,68 +988,92 @@ export class EngagementService {
     if (!post) throw new NotFoundException('Post not found');
 
     //* 2. Get reposts with user details
-    const [reposts, total] = await this.repostRepo.findAndCount({
-      where: { originalPost: { id: postId } },
-      relations: ['user'],
-      order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
+    return this.cacheService.getOrSetVersioned(
+      `post_reposts:${postId}:p${page}:l${limit}`,
+      `post_reposts:v:${postId}`,
+      300,
+      async () => {
+        const [reposts, total] = await this.repostRepo.findAndCount({
+          where: { originalPost: { id: postId } },
+          relations: ['user'],
+          order: { createdAt: 'DESC' },
+          skip: (page - 1) * limit,
+          take: limit,
+        });
 
-    return {
-      reposts: reposts.map((repost) => ({
-        user: plainToInstance(UserResponseDto, repost.user, {
-          excludeExtraneousValues: true,
-          exposeUnsetFields: false,
-        }),
-        content: repost.content,
-        repostedAt: repost.createdAt,
-      })),
-      pagination: buildPageMeta({ page, limit, total }),
-    };
+        return {
+          reposts: reposts.map((repost) => ({
+            user: plainToInstance(UserResponseDto, repost.user, {
+              excludeExtraneousValues: true,
+              exposeUnsetFields: false,
+            }),
+            content: repost.content,
+            repostedAt: repost.createdAt,
+          })),
+          pagination: buildPageMeta({ page, limit, total }),
+        };
+      },
+    );
   }
 
   //TODO ==================== GET USER REPOSTS ====================
   async getUserReposts(userId: string, page: number = 1, limit: number = 20) {
     try {
-      const queryBuilder = this.repostRepo
-        .createQueryBuilder('repost')
-        .leftJoinAndSelect('repost.originalPost', 'originalPost')
-        .leftJoinAndSelect('originalPost.author', 'author')
-        .leftJoinAndSelect('originalPost.media', 'media')
-        .where('repost.userId = :userId', { userId })
-        .andWhere('originalPost.id IS NOT NULL')
-        .andWhere('originalPost.deletedAt IS NULL') //? Exclude soft-deleted posts
-        .orderBy('repost.createdAt', 'DESC')
-        .skip((page - 1) * limit)
-        .take(limit);
+      //* Cached (version-invalidated by createRepost). Note: a reposted post's own
+      //* delete doesn't bump this — it's accepted as TTL-bounded staleness rather than
+      //* fanning out to every reposter on a rare admin/author delete.
+      const { items, total } = await this.cacheService.getOrSetVersioned(
+        `user_reposts:${userId}:p${page}:l${limit}`,
+        `user_reposts:v:${userId}`,
+        300,
+        async () => {
+          const queryBuilder = this.repostRepo
+            .createQueryBuilder('repost')
+            .leftJoinAndSelect('repost.originalPost', 'originalPost')
+            .leftJoinAndSelect('originalPost.author', 'author')
+            .leftJoinAndSelect('originalPost.media', 'media')
+            .where('repost.userId = :userId', { userId })
+            .andWhere('originalPost.id IS NOT NULL')
+            .andWhere('originalPost.deletedAt IS NULL') //? Exclude soft-deleted posts
+            .orderBy('repost.createdAt', 'DESC')
+            .skip((page - 1) * limit)
+            .take(limit);
 
-      const [reposts, total] = await queryBuilder.getManyAndCount();
+          const [reposts, repostTotal] = await queryBuilder.getManyAndCount();
 
-      //* Get post status for all reposted posts
-      const postIds = reposts.map((repost) => ({
-        postId: repost.originalPostId,
-        authorId: repost.originalPost.authorId,
-      }));
+          return {
+            total: repostTotal,
+            items: reposts.map((repost) => ({
+              post: plainToInstance(PostResponseDto, repost.originalPost, {
+                excludeExtraneousValues: true,
+                exposeUnsetFields: false,
+              }),
+              postId: repost.originalPostId,
+              authorId: repost.originalPost.authorId,
+              repostContent: repost.content,
+              repostedAt: repost.createdAt,
+            })),
+          };
+        },
+      );
+
+      //* Get post status for all reposted posts (always live)
       const statusMap = await this.postStatusService.getPostsStatus(
-        postIds,
+        items.map((item) => ({ postId: item.postId, authorId: item.authorId })),
         userId,
       );
 
-      const posts = reposts.map((repost) => ({
-        ...plainToInstance(PostResponseDto, repost.originalPost, {
-          excludeExtraneousValues: true,
-          exposeUnsetFields: false,
-        }),
-        ...(statusMap[repost.originalPostId] || {
+      const posts = items.map((item) => ({
+        ...item.post,
+        ...(statusMap[item.postId] || {
           hasLiked: false,
           hasBookmarked: false,
           hasReposted: true,
           hasReplied: false,
           isFollowingAuthor: false,
         }),
-        repostContent: repost.content, //? Include repost commentary
-        repostedAt: repost.createdAt, //? Include when user reposted it
+        repostContent: item.repostContent, //? Include repost commentary
+        repostedAt: item.repostedAt, //? Include when user reposted it
       }));
 
       return {

@@ -32,4 +32,36 @@ export class CacheService {
   delMany(keys: string[]): Promise<number> {
     return this.redisService.delMany(keys);
   }
+
+  /** Version-invalidation primitives: a write bumps one counter instead of enumerating
+   * and deleting every cache key it might affect. Reads key off `base:v{version}`, so a
+   * bump just makes the old versioned key unreachable — it ages out via its own TTL
+   * rather than needing an explicit delete. See docs/refactor/07-performance-scale.md §5. */
+  async getVersion(versionKey: string): Promise<number> {
+    const raw = await this.redisService.get(versionKey);
+    return raw ? Number(raw) : 0;
+  }
+
+  async bumpVersion(versionKey: string): Promise<void> {
+    await this.redisService.incrby(versionKey, 1);
+  }
+
+  /** TTL here is a memory safety net for abandoned versions, not the invalidation
+   * mechanism — that's the version bump. Two round trips (version read, then value
+   * read/write); not pipelined — no other code path in this app pipelines reads, and
+   * it's not worth the complexity until profiling says otherwise. */
+  async getOrSetVersioned<T>(
+    baseKey: string,
+    versionKey: string,
+    ttlSeconds: number,
+    compute: () => Promise<T>,
+  ): Promise<T> {
+    const version = await this.getVersion(versionKey);
+    const key = `${baseKey}:v${version}`;
+    const cached = await this.get<T>(key);
+    if (cached !== null) return cached;
+    const value = await compute();
+    await this.set(key, value, ttlSeconds);
+    return value;
+  }
 }
