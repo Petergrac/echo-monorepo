@@ -78,7 +78,7 @@ Each phase doc uses task checkboxes:
 | 3 Media uploads | `[x]` (core signed-upload rework + non-destructive image editing MVP done; "apply permanently" and reply/video editing intentionally out of scope) |
 | 4 Real-time & scale | `[x]` (live-verified against `docker compose up`: cross-instance delivery, idempotent retry, ticket auth, matching online-users, CORS — see phase doc's Implementation status) |
 | 5 Posts, feed & features | `[~]` (implemented + typecheck/lint/build/unit tests pass; not yet live-verified against `docker compose up` — see phase doc) |
-| 6 Web BFF & Server Components | `[ ]` |
+| 6 Web BFF & Server Components | `[x]` (live-verified against `docker compose up`: SSR auth + prefetch, middleware single-flight refresh with rotated cookies, protected-route gating, new auth pages — see phase doc's Implementation status) |
 | 7 Performance & Scale | `[ ]` |
 | 8 Admin (production-grade) | `[ ]` |
 | 9 Cleanup & hardening | `[ ]` |

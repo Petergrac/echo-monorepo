@@ -2,6 +2,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -21,6 +22,8 @@ import { EmailToken, EmailTokenType } from './entities/email-token.entity';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly tokenService: TokenService,
     private readonly audiService: AuditLogService,
@@ -86,12 +89,18 @@ export class AuthService {
       EmailTokenType.VERIFY,
     );
 
-    //TODO: Send email (non-blocking option: await or not) & audit
-    await this.mailService.sendVerificationEmail(
-      user.email,
-      emailToken,
-      user.username,
-    );
+    //* The account and its tokens are already committed above — a mail
+    //* provider hiccup here must not fail the signup response the user is
+    //* waiting on. The user can still request a fresh verification email.
+    try {
+      await this.mailService.sendVerificationEmail(
+        user.email,
+        emailToken,
+        user.username,
+      );
+    } catch (error) {
+      this.logger.error('Failed to send verification email', error);
+    }
     //* 7.Audit if successful
     const log: AuditLogInput = {
       action: AuditAction.EMAIL_VERIFICATION_SENT,
@@ -222,7 +231,9 @@ export class AuthService {
         userAgent,
       });
     } catch (error) {
-      console.log(error);
+      //* Same reasoning as signup: never let a mail-provider failure surface
+      //* to the client — the response is intentionally generic either way.
+      this.logger.error('Failed to send password reset email', error);
     }
     return;
   }

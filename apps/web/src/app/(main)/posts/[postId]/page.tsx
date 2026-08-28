@@ -1,126 +1,34 @@
-"use client";
-import BackBar from "@/components/post/post-detail/Back-Bar";
-import CommentSection from "@/components/post/post-detail/CommentSection";
-import PostDetailLoader from "@/components/post/post-detail/PostDetailLoader";
-import ReplyCompose from "@/components/post/post-detail/ReplyCompose";
-import ReplyLoader from "@/components/post/post-detail/ReplyLoader";
-import PostCard from "@/components/post/feed/PostCard";
-import InfiniteScrollTrigger from "@/components/shared/infiniteScrollTrigger";
-import api from "@/lib/api/axios";
-import { useUniversalInfiniteQuery } from "@/lib/hooks/useUniversalInfiniteQuery";
+import { QueryClient, dehydrate, HydrationBoundary } from "@tanstack/react-query";
+import { serverApi } from "@/lib/server/api";
+import { prefetchUniversalInfiniteQuery } from "@/lib/server/prefetch";
 import { PostReply } from "@/types/reply";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "next/navigation";
-import { useState } from "react";
-import { toast } from "sonner";
+import PostDetailClient from "./PostDetailClient";
 
-const SelectedPost = () => {
-  const [_, setReplyInput] = useState(false);
-  const [value, setValue] = useState("");
-  const [media, setMedia] = useState<File | null>(null);
-  const { postId } = useParams();
-  const queryClient = useQueryClient();
+interface PostDetailPageProps {
+  params: Promise<{ postId: string }>;
+}
 
-  //* 1.Fetch Single Post
-  const {
-    data: postDetails,
-    isLoading: PostLoading,
-    refetch,
-    error,
-    isError,
-  } = useQuery({
-    queryKey: ["posts", postId],
-    queryFn: async () => {
-      const response = await api.get(`posts/${postId}`);
-      return response.data;
-    },
-  });
-  //* 2.Fetch paginated replies
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage } =
-    useUniversalInfiniteQuery<PostReply>(
-      ["replies", postId as string],
-      `engagement/posts/${postId}/replies`
+export default async function PostDetailPage({ params }: PostDetailPageProps) {
+  const { postId } = await params;
+  const queryClient = new QueryClient();
+
+  try {
+    await queryClient.prefetchQuery({
+      queryKey: ["posts", postId],
+      queryFn: () => serverApi.get(`/posts/${postId}`),
+    });
+    await prefetchUniversalInfiniteQuery<PostReply>(
+      queryClient,
+      ["replies", postId],
+      `/engagement/posts/${postId}/replies`,
     );
-  //* Mutate main reply
-  const replyMutation = useMutation({
-    mutationFn: () =>
-      api.post(
-        `engagement/posts/${postId}/reply`,
-        {
-          content: value,
-          media: media,
-        },
-        {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        }
-      ),
-    onSuccess: () => {
-      setValue("");
-      toast.success("Comment successful");
-      queryClient.invalidateQueries({
-        queryKey: ["posts", postId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["replies", postId],
-      });
-    },
-    onError: () => {
-      toast.error("Failed to comment");
-    },
-  });
-  //* Handle Loading state
-  if (PostLoading)
-    return (
-      <>
-        <PostDetailLoader />
-        {[1, 2, 3, 4].map((i) => (
-          <ReplyLoader key={i} />
-        ))}
-      </>
-    );
-  //* Handle Error
-  if (isError) {
-    toast.error(error.message);
+  } catch {
+    // best-effort — client hooks fetch on their own if this fails
   }
-  const allReplies = data?.pages.flatMap((page) => page.items) ?? [];
-  if (!postDetails && !PostLoading)
-    return (
-      <div className="flex flex-col w-full items-center">
-        <p className="text-center pt-30 w-full text-gray-300">
-          Post not found.
-        </p>
-        <p
-          className="text-center p-1 mt-2 bg-sky-500 cursor-pointer border rounded-sm"
-          onClick={() =>refetch()}
-        >
-          Reload
-        </p>
-      </div>
-    );
-  return (
-    <>
-      <BackBar type="Post" />
-      <div className="my-9" />
-      <PostCard post={postDetails} />
-      <ReplyCompose
-        value={value}
-        setValue={setValue}
-        setMedia={setMedia}
-        setReplyInput={setReplyInput}
-        placeholder="Comment this reply"
-        media={media}
-        handleSubmit={() => replyMutation.mutate()}
-      />
-      <CommentSection topLevelReplies={allReplies} />
-      <InfiniteScrollTrigger
-        hasNextPage={hasNextPage}
-        fetchNextPage={fetchNextPage}
-        isFetchingNextPage={isFetchingNextPage}
-      />
-    </>
-  );
-};
 
-export default SelectedPost;
+  return (
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <PostDetailClient postId={postId} />
+    </HydrationBoundary>
+  );
+}

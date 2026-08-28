@@ -24,8 +24,8 @@ export class MailService {
     username?: string,
   ): Promise<void> {
     const base =
-      this.config.get<string>('APP_BASE_URL') ?? 'http://localhost:3000';
-    const url = `${base}/auth/verify-email?token=${encodeURIComponent(token)}`;
+      this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3001';
+    const url = `${base.replace(/\/$/, '')}/verify-email?token=${encodeURIComponent(token)}`;
 
     await this.mailer.sendMail({
       to,
@@ -55,7 +55,10 @@ export class MailService {
     const template = handlebars.compile(source);
 
     //TODO Inject the variables
-    const html = template({ email, resetToken });
+    const base =
+      this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3001';
+    const resetUrl = `${base.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(resetToken)}`;
+    const html = template({ email, resetToken, resetUrl });
 
     //TODO Send the email
     await this.mailer.sendMail({

@@ -12,11 +12,21 @@ COPY . .
 RUN turbo prune web --docker
 
 # 2. Install pruned deps, then build (next.config.ts sets output: 'standalone').
+# NEXT_PUBLIC_* vars and next.config.ts's rewrites() are resolved at `next build`
+# time and baked into the output — setting them only as container env (below) has
+# no effect, so they must arrive here as build args instead.
 FROM base AS installer
 WORKDIR /app
+ARG NEXT_PUBLIC_API_URL_PRODUCTION
+ARG NEXT_PUBLIC_API_URL_DEVELOPMENT
+ARG NEXT_PUBLIC_WS_URL
+ENV NEXT_PUBLIC_API_URL_PRODUCTION=$NEXT_PUBLIC_API_URL_PRODUCTION
+ENV NEXT_PUBLIC_API_URL_DEVELOPMENT=$NEXT_PUBLIC_API_URL_DEVELOPMENT
+ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL
 COPY --from=pruner /app/out/json/ .
 RUN pnpm install --frozen-lockfile
 COPY --from=pruner /app/out/full/ .
+ENV NODE_ENV=production
 RUN pnpm turbo run build --filter=web...
 
 # 3. Slim, non-root runtime image — just the standalone server + static assets.

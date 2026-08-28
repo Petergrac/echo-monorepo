@@ -1,19 +1,30 @@
-"use client";
-import { useState } from "react";
-import TopBar from "@/components/layout/TopBar";
-import TweetComposer from "@/components/post/create-post/TweetComposer";
-import PostsList from "@/components/post/feed/PostList";
+import { QueryClient, dehydrate, HydrationBoundary } from "@tanstack/react-query";
+import { prefetchUniversalInfiniteQuery } from "@/lib/server/prefetch";
+import { Post } from "@/types/post";
+import FeedClient from "./FeedClient";
 
-const Feed = () => {
-  const [feedType, setFeedType] = useState<"forYou" | "following">("forYou");
+export default async function FeedPage() {
+  const queryClient = new QueryClient();
+
+  //* Best-effort SSR prefetch: on failure (e.g. transient backend hiccup) we
+  //* simply skip hydration and let the client hook fetch itself, same as
+  //* before this page was converted — never turn a prefetch failure into a
+  //* 500 for the whole page.
+  try {
+    await prefetchUniversalInfiniteQuery<Post>(
+      queryClient,
+      ["posts", "forYou"],
+      "/posts/feed/for-you",
+      20,
+      "cursor",
+    );
+  } catch {
+    // handled by the fallback above
+  }
 
   return (
-    <div className="flex flex-col w-full">
-      <TopBar onFeedTypeChange={setFeedType} currentFeedType={feedType} />
-      <TweetComposer feedType={feedType} />
-      <PostsList feedType={feedType} />
-    </div>
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <FeedClient />
+    </HydrationBoundary>
   );
-};
-
-export default Feed;
+}

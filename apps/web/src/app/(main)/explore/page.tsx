@@ -1,22 +1,26 @@
-"use client";
-import ExploreTabs from "@/components/explore/ExploreTabs";
-import PostsList from "@/components/explore/PostList";
-import TopBar from "@/components/explore/TopBar";
-import BackBar from "@/components/post/post-detail/Back-Bar";
-import { useState } from "react";
+import { QueryClient, dehydrate, HydrationBoundary } from "@tanstack/react-query";
+import { prefetchUniversalInfiniteQuery } from "@/lib/server/prefetch";
+import { Post } from "@/types/post";
+import ExploreClient from "./ExploreClient";
 
-const Explore = () => {
-  const [feedType, setFeedType] = useState<string>("for-you");
+export default async function ExplorePage() {
+  const queryClient = new QueryClient();
+
+  try {
+    await prefetchUniversalInfiniteQuery<Post>(
+      queryClient,
+      ["posts", "for-you"],
+      "/posts/feed/for-you",
+      20,
+      "cursor",
+    );
+  } catch {
+    // best-effort — client hook fetches on its own if this fails
+  }
+
   return (
-    <>
-      <BackBar type="Explore" />
-      <div className="mt-15">
-        <TopBar />
-        <ExploreTabs setType={setFeedType} />
-        <PostsList feedType={feedType} />
-      </div>
-    </>
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <ExploreClient />
+    </HydrationBoundary>
   );
-};
-
-export default Explore;
+}

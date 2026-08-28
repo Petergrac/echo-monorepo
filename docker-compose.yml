@@ -72,6 +72,9 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL_PRODUCTION: http://nginx/backend
+        NEXT_PUBLIC_WS_URL: http://nginx
     restart: unless-stopped
     environment:
       NODE_ENV: production
