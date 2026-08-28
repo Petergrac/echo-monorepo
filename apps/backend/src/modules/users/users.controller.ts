@@ -225,9 +225,7 @@ export class UsersController {
   @Delete('me')
   async deleteAccount(@Req() req: Request) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
-    return await this.usersService.deleteAccount(userId, ip, userAgent);
+    return await this.usersService.deleteAccount(userId);
   }
   @Get('active/all-users')
   async getAllUsers(

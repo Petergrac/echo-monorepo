@@ -6,12 +6,14 @@ import { Notification } from './entities/notification.entity';
 import { User } from '../auth/entities/user.entity';
 import { Post } from '../posts/entities/post.entity';
 import { Reply } from '../posts/entities/reply.entity';
+import { Follow } from '../users/follow/entities/follow.entity';
 import { NotificationsController } from './controllers/notification.controller';
 import { DeleteOldNotifications } from '../../common/tasks/cleanup.task';
 import { JwtService } from '@nestjs/jwt';
 import { NotificationPreferenceService } from './services/notification-preference.service';
 import { NotificationPreferences } from './entities/notification-preferences.entity';
 import { NotificationPreferencesController } from './controllers/notification-preference.controller';
+import { NotificationsProcessor } from './queue/notifications.processor';
 
 @Module({
   imports: [
@@ -21,6 +23,7 @@ import { NotificationPreferencesController } from './controllers/notification-pr
       NotificationPreferences,
       Post,
       Reply,
+      Follow,
     ]),
   ],
   controllers: [NotificationsController, NotificationPreferencesController],
@@ -29,6 +32,7 @@ import { NotificationPreferencesController } from './controllers/notification-pr
     JwtService,
     NotificationsService,
     NotificationPreferenceService,
+    NotificationsProcessor,
     DeleteOldNotifications,
   ],
   exports: [NotificationsService, NotificationPreferenceService],

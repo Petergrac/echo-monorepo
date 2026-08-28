@@ -1,13 +1,12 @@
-import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { NotificationPreferences } from '../entities/notification-preferences.entity';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { User } from '../../auth/entities/user.entity';
 import { UpdatePreferencesDto } from '../dto/update-preference.dto';
 import { plainToInstance } from 'class-transformer';
 import { NotificationPreferencesResponseDto } from '../dto/response-preferences.dto';
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import type { Cache } from 'cache-manager';
+import { CacheService } from '../../../common/services/cache.service';
 
 @Injectable()
 export class NotificationPreferenceService {
@@ -17,16 +16,15 @@ export class NotificationPreferenceService {
     private readonly prefRepo: Repository<NotificationPreferences>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
-    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
+    private readonly cacheService: CacheService,
   ) {}
 
   //TODO -------------------- GET USER PREFERENCES =================
   async getUserPreferences(userId: string) {
     try {
       const cacheKey = `user-preferences-${userId}`;
-      const cachedPreferences = (await this.cacheManager.get(
-        cacheKey,
-      )) as NotificationPreferences;
+      const cachedPreferences =
+        await this.cacheService.get<NotificationPreferences>(cacheKey);
       if (cachedPreferences) return cachedPreferences;
       const preferences = await this.prefRepo.findOne({
         where: { userId },
@@ -91,7 +89,7 @@ export class NotificationPreferenceService {
       Object.assign(preferences, updateDto);
       //* 4.Save updated preferences
       const savedPreferences = await this.prefRepo.save(preferences);
-      this.cacheManager.del(`user-preferences-${userId}`);
+      await this.cacheService.del(`user-preferences-${userId}`);
       return plainToInstance(
         NotificationPreferencesResponseDto,
         savedPreferences,
@@ -131,7 +129,7 @@ export class NotificationPreferenceService {
       this.logger.log(
         `${mute ? 'Muted' : 'Unmuted'} user ${targetUserId} for user: ${userId}`,
       );
-      this.cacheManager.del(`user-preferences-${userId}`);
+      await this.cacheService.del(`user-preferences-${userId}`);
       return plainToInstance(
         NotificationPreferencesResponseDto,
         savedPreferences,
@@ -171,7 +169,7 @@ export class NotificationPreferenceService {
       }
 
       const savedPreferences = await this.prefRepo.save(preferences);
-      this.cacheManager.del(`user-preferences-${userId}`);
+      await this.cacheService.del(`user-preferences-${userId}`);
       this.logger.log(
         `${mute ? 'Muted' : 'Unmuted'} keyword "${keyword}" for user: ${userId}`,
       );
@@ -198,7 +196,7 @@ export class NotificationPreferenceService {
       await this.prefRepo.delete({ userId });
 
       const defaultPreferences = await this.createDefaultPreferences(userId);
-      this.cacheManager.del(`user-preferences-${userId}`);
+      await this.cacheService.del(`user-preferences-${userId}`);
       this.logger.log(
         `Reset notification preferences to defaults for user: ${userId}`,
       );
@@ -255,6 +253,42 @@ export class NotificationPreferenceService {
       //* Default to allowing notifications if there's an error
       return { allowed: true };
     }
+  }
+
+  //TODO ==================== BULK-FILTER ALLOWED RECIPIENTS (fan-out) ====================
+  /** One query for N recipients instead of `isNotificationAllowed` per recipient — used by
+   * the notification fan-out worker (OPT-2). Recipients with no preference row yet are
+   * allowed by default (matches `createDefaultPreferences`'s all-true defaults, without
+   * paying for N lazy-creates on the fan-out hot path). */
+  async filterAllowedRecipients(
+    recipientIds: string[],
+    type: string,
+    actorId?: string,
+    content?: string,
+  ): Promise<string[]> {
+    if (recipientIds.length === 0) return [];
+    const uniqueIds = Array.from(new Set(recipientIds));
+    const preferences = await this.prefRepo.find({
+      where: { userId: In(uniqueIds) },
+    });
+    const byUserId = new Map(preferences.map((p) => [p.userId, p]));
+
+    return uniqueIds.filter((recipientId) => {
+      const preference = byUserId.get(recipientId);
+      if (!preference) return true;
+
+      if (actorId && preference.mutedUsers.includes(actorId)) return false;
+
+      if (content && preference.mutedKeywords.length > 0) {
+        const lowerContent = content.toLowerCase();
+        const hasMutedKeyword = preference.mutedKeywords.some((keyword) =>
+          lowerContent.includes(keyword.toLowerCase()),
+        );
+        if (hasMutedKeyword) return false;
+      }
+
+      return this.checkTypePreference(preference, type);
+    });
   }
 
   //TODO ==================== GET PREFERENCES FOR MULTIPLE USERS ====================

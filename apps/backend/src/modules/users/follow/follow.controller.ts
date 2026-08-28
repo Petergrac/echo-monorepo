@@ -86,12 +86,7 @@ export class FollowController {
   @Post(':username/follow')
   async toggleFollow(@Req() req: Request, @Param('username') username: string) {
     const currentUserId = (req.user as { userId: string }).userId;
-    return this.followService.toggleFollow(
-      currentUserId,
-      username,
-      req.ip,
-      req.get('user-agent'),
-    );
+    return this.followService.toggleFollow(currentUserId, username);
   }
 
   @ApiOperation({

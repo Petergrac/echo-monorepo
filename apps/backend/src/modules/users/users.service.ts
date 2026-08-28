@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import {
   BadRequestException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -15,8 +14,7 @@ import { AuditLogService } from '../../common/services/audit.service';
 import { AuditAction, AuditResource } from '../../common/enums/audit.enums';
 import { User } from '../auth/entities/user.entity';
 import { UpdateUserDto } from './dto/update-user.dto';
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import type { Cache } from 'cache-manager';
+import { CacheService } from '../../common/services/cache.service';
 import { Follow } from './follow/entities/follow.entity';
 import { buildPageMeta } from '../../common/pagination/build-page-meta';
 
@@ -27,7 +25,7 @@ export class UsersService {
     @InjectRepository(User) private readonly userRepo: Repository<User>,
     private readonly cloudinary: CloudinaryService,
     private readonly auditService: AuditLogService,
-    @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private readonly cacheService: CacheService,
   ) {}
   /**
    * TODO ==================== GET LOGGED USER PROFILE ============
@@ -39,7 +37,7 @@ export class UsersService {
   async getMe(userId: string, ip?: string, userAgent?: string) {
     //* 0.Check if the username is in the cache
     const cacheKey = `user_id:${userId}`;
-    const cached = await this.cacheManager.get(cacheKey);
+    const cached = await this.cacheService.get(cacheKey);
     //* If so return it
     if (cached) return cached;
     //* 1.Perform read operation on the database
@@ -65,7 +63,7 @@ export class UsersService {
         excludeExtraneousValues: true,
       });
       // * 3. Cache the transformed User
-      await this.cacheManager.set(cacheKey, transformUser, 300_000);
+      await this.cacheService.set(cacheKey, transformUser, 300);
       return transformUser;
     } catch (error) {
       console.log(error);
@@ -87,7 +85,7 @@ export class UsersService {
   ) {
     //* 0. Check the cache first and if is a hit, return it
     const cacheKey = `user_profile:${username}`;
-    const cache = await this.cacheManager.get(cacheKey);
+    const cache = await this.cacheService.get(cacheKey);
     if (cache) return cache;
     try {
       //* 1.Fetch user by name
@@ -124,7 +122,7 @@ export class UsersService {
         excludeExtraneousValues: true,
       });
       //* 5.Cache the transformed user
-      await this.cacheManager.set(cacheKey, transformedUser, 300_000); //? 5 minutes
+      await this.cacheService.set(cacheKey, transformedUser, 300); //? 5 minutes
       return transformedUser;
     } catch (error) {
       console.log(error);
@@ -209,21 +207,12 @@ export class UsersService {
 
       //todo=> 6.Invalidate the cache
       if (updatedUser) {
-        await this.cacheManager.del(`user_profile:${user.username}`);
-        await this.cacheManager.del(`user_id:${updatedUser.id}`);
+        await this.cacheService.delMany([
+          `user_profile:${user.username}`,
+          `user_id:${updatedUser.id}`,
+        ]);
       }
 
-      //* 7. Log the action
-      await this.auditService.createLog({
-        action: AuditAction.USER_UPDATED,
-        resource: AuditResource.USER,
-        ip,
-        userAgent,
-        userId,
-        metadata: {
-          changes: Object.keys(dto),
-        },
-      });
       //* 6.Transform and return the user
       return plainToInstance(UserResponseDto, updatedUser, {
         excludeExtraneousValues: true,
@@ -233,7 +222,7 @@ export class UsersService {
       throw error;
     }
   }
-  async deleteAccount(userId: string, ip?: string, userAgent?: string) {
+  async deleteAccount(userId: string) {
     try {
       //* 1.Check if the user exists
       const user = await this.userRepo.findOne({
@@ -258,19 +247,6 @@ export class UsersService {
       //* 3. Delete user,refresh tokens and all audits for that user
       if (user) {
         const response = await this.userRepo.softDelete(user.id);
-        //* 4.Audit the action
-        await this.auditService.createLog({
-          action: AuditAction.USER_DELETED,
-          resource: AuditResource.USER,
-          ip,
-          userAgent,
-          userId: user.id,
-          metadata: {
-            username: user.username,
-            avatar: user.avatar,
-          },
-        });
-        //* 5.Revoke all tokens
         return response;
       }
     } catch (error) {

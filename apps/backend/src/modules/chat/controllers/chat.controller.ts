@@ -151,10 +151,7 @@ export class ChatController {
       content,
     );
     if (message) {
-      this.chatGateway.broadcastMessageEdited(
-        message.conversationId,
-        message,
-      );
+      this.chatGateway.broadcastMessageEdited(message.conversationId, message);
     }
     return message;
   }

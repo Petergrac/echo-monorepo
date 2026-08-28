@@ -48,6 +48,31 @@ export enum AuditAction {
   USER_UNBANNED = 'USER_UNBANNED',
   POST_DELETED_BY_ADMIN = 'POST_DELETED_BY_ADMIN',
   POST_RESTORED_BY_ADMIN = 'POST_RESTORED_BY_ADMIN',
+
+  //* Messaging (AuditTrailInterceptor-covered, Phase 7)
+  CONVERSATION_CREATED = 'CONVERSATION_CREATED',
+  CONVERSATION_UPDATED = 'CONVERSATION_UPDATED',
+  CONVERSATION_LEFT = 'CONVERSATION_LEFT',
+  PARTICIPANT_ADDED = 'PARTICIPANT_ADDED',
+  MESSAGE_SENT = 'MESSAGE_SENT',
+  MESSAGE_UPDATED = 'MESSAGE_UPDATED',
+  MESSAGE_DELETED = 'MESSAGE_DELETED',
+  MESSAGE_REACTION_ADDED = 'MESSAGE_REACTION_ADDED',
+  CONVERSATION_READ = 'CONVERSATION_READ',
+
+  //* Notification preferences (AuditTrailInterceptor-covered, Phase 7)
+  NOTIFICATION_READ = 'NOTIFICATION_READ',
+  NOTIFICATIONS_READ_ALL = 'NOTIFICATIONS_READ_ALL',
+  NOTIFICATION_DELETED = 'NOTIFICATION_DELETED',
+  NOTIFICATIONS_DELETED_ALL = 'NOTIFICATIONS_DELETED_ALL',
+  NOTIFICATION_PREFERENCES_UPDATED = 'NOTIFICATION_PREFERENCES_UPDATED',
+  NOTIFICATION_PREFERENCES_RESET = 'NOTIFICATION_PREFERENCES_RESET',
+  USER_MUTED = 'USER_MUTED',
+  KEYWORD_MUTED = 'KEYWORD_MUTED',
+
+  //* Fallback for a route the static map hasn't been taught yet — should never show
+  //* up in practice; if it does, the route map needs a new entry.
+  UNKNOWN_ACTION = 'UNKNOWN_ACTION',
 }
 
 export enum AuditResource {
@@ -56,6 +81,12 @@ export enum AuditResource {
   POST = 'POST',
   REPLY = 'REPLY',
   REPOST = 'REPOST',
+  ENGAGEMENT = 'ENGAGEMENT',
+  CHAT = 'CHAT',
+  NOTIFICATION = 'NOTIFICATION',
+  ADMIN = 'ADMIN',
+  HASHTAG = 'HASHTAG',
+  MENTION = 'MENTION',
 }
 
 export enum RiskEvent {
@@ -66,4 +97,23 @@ export enum RiskEvent {
   TOKEN_REUSE = 'TOKEN_REUSE',
   RATE_LIMIT_TRIGGERED = 'RATE_LIMIT_TRIGGERED',
   POSSIBLE_COMPROMISE = 'POSSIBLE_COMPROMISE',
+}
+
+//* AuditTrailInterceptor-only fields (Phase 7) — see common/interceptors/audit-trail.interceptor.ts
+export enum ActorType {
+  USER = 'USER',
+  API_KEY = 'API_KEY',
+  ANONYMOUS = 'ANONYMOUS',
+  SYSTEM = 'SYSTEM',
+}
+
+export enum AuditSeverity {
+  INFO = 'INFO',
+  WARN = 'WARN',
+  CRITICAL = 'CRITICAL',
+}
+
+export enum AuditOutcome {
+  SUCCESS = 'SUCCESS',
+  FAILURE = 'FAILURE',
 }

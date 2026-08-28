@@ -17,6 +17,11 @@ export interface NotificationMetadata {
 @Index(['recipient', 'read', 'createdAt'])
 @Index(['recipient', 'type', 'createdAt'])
 export class Notification extends CoreEntity {
+  /** Non-null idempotency key — see common/utils/notification-dedupe-key.ts for why
+   * this exists instead of a unique constraint on the nullable FK columns. */
+  @Column({ unique: true })
+  dedupeKey: string;
+
   @Column({
     type: 'enum',
     enum: NotificationType,

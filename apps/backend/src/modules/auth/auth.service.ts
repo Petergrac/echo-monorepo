@@ -12,11 +12,6 @@ import { CreateUserDto } from './dto/create-user.dto';
 import * as argon2 from 'argon2';
 import { MailService } from '../../common/mailer/mail.service';
 import { TokenService } from './token.service';
-import {
-  AuditLogInput,
-  AuditLogService,
-} from '../../common/services/audit.service';
-import { AuditAction, AuditResource } from '../../common/enums/audit.enums';
 import { LoginDto } from './dto/LoginDto.dto';
 import { EmailToken, EmailTokenType } from './entities/email-token.entity';
 
@@ -26,7 +21,6 @@ export class AuthService {
 
   constructor(
     private readonly tokenService: TokenService,
-    private readonly audiService: AuditLogService,
     @InjectRepository(User) private readonly userRepo: Repository<User>,
     @InjectRepository(EmailToken)
     private readonly emailRepo: Repository<EmailToken>,
@@ -70,7 +64,7 @@ export class AuthService {
       passwordHash,
     });
     //* 3. Save the user in the database
-    const savedUser = await this.userRepo.save(user);
+    await this.userRepo.save(user);
 
     //* 4. Generate access token
     const accessToken = await this.tokenService.createAccessToken(
@@ -101,24 +95,6 @@ export class AuthService {
     } catch (error) {
       this.logger.error('Failed to send verification email', error);
     }
-    //* 7.Audit if successful
-    const log: AuditLogInput = {
-      action: AuditAction.EMAIL_VERIFICATION_SENT,
-      ip,
-      userAgent,
-      userId: savedUser.id,
-      resource: AuditResource.AUTH,
-    };
-    const log2: AuditLogInput = {
-      action: AuditAction.SIGNUP,
-      ip,
-      userAgent,
-      userId: savedUser.id,
-      resource: AuditResource.AUTH,
-    };
-    await this.audiService.createLog(log);
-    await this.audiService.createLog(log2);
-
     //* Return the response
     return {
       refreshToken,
@@ -145,32 +121,9 @@ export class AuthService {
       .getOne();
     //* 1.Verify the password and user
     if (!user || !(await argon2.verify(user.passwordHash, dto.password))) {
-      //? Log in case the login fails
-      const log: AuditLogInput = {
-        action: AuditAction.FAILED_LOGIN,
-        resource: AuditResource.AUTH,
-        ip,
-        userAgent,
-        metadata: {
-          dto,
-        },
-      };
-      await this.audiService.createLog(log);
       throw new UnauthorizedException('Invalid credentials');
     }
     if (user.isBanned) {
-      await this.audiService.createLog({
-        action: AuditAction.BANNED_LOGIN_ATTEMPT,
-        resource: AuditResource.AUTH,
-        ip,
-        userAgent,
-        userId: user.id,
-        metadata: {
-          bannedAt: user.bannedAt,
-          banReason: user.banReason,
-        },
-      });
-
       throw new ForbiddenException(
         user.banReason ?? 'Your account has been banned',
       );
@@ -183,14 +136,6 @@ export class AuthService {
     );
     const { token: refreshToken, expiresAt } =
       await this.tokenService.createRefreshToken(user.id, ip, userAgent);
-    //* 3.Log the message
-    await this.audiService.createLog({
-      action: AuditAction.LOGIN,
-      resource: AuditResource.AUTH,
-      ip,
-      userAgent,
-      userId: user.id,
-    });
     return {
       refreshToken,
       accessToken,
@@ -204,11 +149,7 @@ export class AuthService {
    * @param userAgent
    * @returns
    */
-  async generatePasswordResetToken(
-    email: string,
-    ip?: string,
-    userAgent?: string,
-  ) {
+  async generatePasswordResetToken(email: string) {
     //* 1. Get user from the database
     const user = await this.userRepo.findOneBy({
       email,
@@ -223,13 +164,6 @@ export class AuthService {
       );
       //* 3.Send email (non-blocking)
       await this.mailService.sendPasswordResetEmail(email, resetToken);
-      //* 4.Log the audit
-      await this.audiService.createLog({
-        action: AuditAction.PASSWORD_RESET_REQUEST,
-        resource: AuditResource.AUTH,
-        ip,
-        userAgent,
-      });
     } catch (error) {
       //* Same reasoning as signup: never let a mail-provider failure surface
       //* to the client — the response is intentionally generic either way.
@@ -238,12 +172,7 @@ export class AuthService {
     return;
   }
 
-  async resetPasswordWithToken(
-    token: string,
-    newPassword: string,
-    ip?: string,
-    userAgent?: string,
-  ) {
+  async resetPasswordWithToken(token: string, newPassword: string) {
     try {
       //* 1. Get the token
       const tokenRecord = await this.emailRepo.findOne({
@@ -285,13 +214,6 @@ export class AuthService {
           used: true,
         },
       );
-      //* 6 Audit log
-      await this.audiService.createLog({
-        action: AuditAction.PASSWORD_RESET_COMPLETED,
-        resource: AuditResource.AUTH,
-        ip,
-        userAgent,
-      });
     } catch (error) {
       console.log(error);
       throw error;

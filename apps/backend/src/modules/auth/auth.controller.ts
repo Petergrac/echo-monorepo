@@ -35,6 +35,8 @@ import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { randomUUID } from 'crypto';
 import { RedisService } from '../../common/redis/redis.service';
+import { Audit } from '../../common/decorators/audit.decorator';
+import { AuditAction, AuditResource } from '../../common/enums/audit.enums';
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -131,6 +133,17 @@ export class AuthController {
   @ApiBody({ type: LoginDto })
   @Throttle({ default: { ttl: 6000, limit: 3 } })
   @HttpCode(HttpStatus.OK)
+  //* Same route/status codes as a raw 401/403 don't distinguish "bad password" from
+  //* "banned account" on their own, but AuthService throws distinct exceptions for
+  //* each — resolve the audit action from the resulting status code.
+  @Audit({
+    resource: AuditResource.AUTH,
+    action: (ctx) => {
+      if (ctx.success) return AuditAction.LOGIN;
+      if (ctx.statusCode === 403) return AuditAction.BANNED_LOGIN_ATTEMPT;
+      return AuditAction.FAILED_LOGIN;
+    },
+  })
   @Post('login')
   async login(
     @Body() dto: LoginDto,
@@ -199,6 +212,18 @@ export class AuthController {
     description: 'Refresh token (can also be sent in cookies)',
   })
   @HttpCode(HttpStatus.OK)
+  //* REUSED_REFRESH_TOKEN and SUSPICIOUS_ACTIVITY both throw a 403 (TokenService) —
+  //* only the thrown message tells them apart.
+  @Audit({
+    resource: AuditResource.AUTH,
+    action: (ctx) => {
+      if (ctx.success) return AuditAction.REFRESH_TOKEN_ROTATED;
+      const message = ctx.error instanceof Error ? ctx.error.message : '';
+      return message.includes('has been used')
+        ? AuditAction.SUSPICIOUS_ACTIVITY
+        : AuditAction.REUSED_REFRESH_TOKEN;
+    },
+  })
   @Get('refresh')
   async refresh(
     @Req() req: Request,
@@ -228,8 +253,15 @@ export class AuthController {
 
     const refreshToken = getRefreshToken(req);
     if (!refreshToken) {
-      //! Unauthorized if no refresh token provided
-      return res.status(401).json({ message: 'No refresh token provided' });
+      //! Unauthorized if no refresh token provided.
+      //* `res` is passthrough — set the status and return a plain value for
+      //* Nest to serialize. Calling `res.json(...)` here directly and
+      //* returning its result (the raw Response object, since `.json()`
+      //* returns `this`) made Nest's passthrough pipeline try to serialize
+      //* that circular object too, crashing with "Converting circular
+      //* structure to JSON" followed by ERR_HTTP_HEADERS_SENT.
+      res.status(401);
+      return { message: 'No refresh token provided' };
     }
 
     const ip = req.ip;

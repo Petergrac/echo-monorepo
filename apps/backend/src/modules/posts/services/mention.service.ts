@@ -139,11 +139,14 @@ export class MentionService {
         });
         await queryRunner.manager.save(mention);
       }
-      //* SEND BATCH NOTIFICATIONS
-      await this.notificationService.createBatchNotifications(
-        batchNotifications,
-      );
       await queryRunner.commitTransaction();
+      //* Enqueue notifications after commit — mention fan-out is bounded by mentions
+      //* per post (not follower count), so per-item enqueue is fine here.
+      await Promise.all(
+        batchNotifications.map((data) =>
+          this.notificationService.enqueueSingle(data),
+        ),
+      );
       this.logger.log(`Created ${mentionedUsers.length} mentions`);
     } catch (error) {
       await queryRunner.rollbackTransaction();

@@ -1,6 +1,5 @@
 import {
   ForbiddenException,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -15,8 +14,7 @@ import { UserResponseDto } from '../../auth/dto/user-response.dto';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { NotificationType } from '../../notifications/entities/notification.entity';
 import { isUniqueViolation } from '../../../common/utils/db-errors';
-import type { Cache } from 'cache-manager';
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { CacheService } from '../../../common/services/cache.service';
 import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 
 @Injectable()
@@ -28,21 +26,16 @@ export class FollowService {
 
     //* services
     private readonly auditService: AuditLogService,
-    @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private readonly cacheService: CacheService,
     private readonly notificationService: NotificationsService,
   ) {}
 
   //* ===================================================
   //TODO=> TOGGLE FOLLOW (FOLLOW/UNFOLLOW)
   //* ===================================================
-  async toggleFollow(
-    currentUserId: string,
-    username: string,
-    ip?: string,
-    userAgent?: string,
-  ) {
+  async toggleFollow(currentUserId: string, username: string) {
     const cacheKey = `user_profile:${username}`;
-    await this.cacheManager.del(cacheKey);
+    await this.cacheService.del(cacheKey);
     const target = await this.userRepo.findOne({
       where: { username },
       select: { id: true, username: true },
@@ -62,40 +55,14 @@ export class FollowService {
     //* UNFOLLOW
     if (existing && !existing.deletedAt) {
       await this.followRepo.softDelete(existing.id);
-
-      await this.auditService.createLog({
-        action: AuditAction.USER_UNFOLLOWED,
-        resource: AuditResource.USER,
-        userId: currentUserId,
-        ip,
-        userAgent,
-        metadata: {
-          targetUserId: target.id,
-          targetUsername: target.username,
-        },
-      });
-
       return { status: 'UNFOLLOWED', target: target.username };
     }
 
     //* RESTORE FOLLOW
     if (existing && existing.deletedAt) {
       await this.followRepo.restore(existing.id);
-
-      await this.auditService.createLog({
-        action: AuditAction.USER_FOLLOWED,
-        resource: AuditResource.USER,
-        userId: currentUserId,
-        ip,
-        userAgent,
-        metadata: {
-          targetUserId: target.id,
-          targetUsername: target.username,
-          restored: true,
-        },
-      });
       //* SEND FOLLOW NOTIFICATION
-      await this.notificationService.createNotification({
+      await this.notificationService.enqueueSingle({
         type: NotificationType.FOLLOW,
         recipientId: target.id,
         actorId: currentUserId,
@@ -118,22 +85,10 @@ export class FollowService {
     }
 
     //* SEND FOLLOW NOTIFICATION(NEW)
-    await this.notificationService.createNotification({
+    await this.notificationService.enqueueSingle({
       type: NotificationType.FOLLOW,
       recipientId: target.id,
       actorId: currentUserId,
-    });
-    //* Log the action
-    await this.auditService.createLog({
-      action: AuditAction.USER_FOLLOWED,
-      resource: AuditResource.USER,
-      userId: currentUserId,
-      ip,
-      userAgent,
-      metadata: {
-        targetUserId: target.id,
-        targetUsername: target.username,
-      },
     });
 
     return { status: 'FOLLOWED', target: target.username };

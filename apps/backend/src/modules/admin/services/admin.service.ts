@@ -14,9 +14,7 @@ import { Reply } from '../../posts/entities/reply.entity';
 import { Repost } from '../../posts/entities/repost.entity';
 import { Conversation } from '../../chat/entities/conversation.entity';
 import { Message } from '../../chat/entities/message.entity';
-import { AuditLogService } from '../../../common/services/audit.service';
 import { AdminFilters, SystemMetrics } from '../types/admin-types';
-import { AuditAction, AuditResource } from '../../../common/enums/audit.enums';
 import { CloudinaryService } from '../../../common/cloudinary/cloudinary.service';
 import { AuditLog } from '../../auth/entities/audit-log.entity';
 import { plainToInstance } from 'class-transformer';
@@ -50,7 +48,6 @@ export class AdminService {
     private readonly auditLogRepo: Repository<AuditLog>,
 
     //* Services
-    private readonly auditService: AuditLogService,
     private readonly cloudinary: CloudinaryService,
   ) {}
 
@@ -391,17 +388,6 @@ export class AdminService {
       );
       await queryRunner.commitTransaction();
 
-      //* Log the action
-      await this.auditService.createLog({
-        action: AuditAction.USER_BANNED,
-        resource: AuditResource.USER,
-        userId: adminId,
-        metadata: {
-          targetUserId: userId,
-          reason,
-        },
-      });
-
       this.logger.log(`User ${userId} banned by admin ${adminId}`);
       return { success: true, message: 'User banned successfully' };
     } catch (error) {
@@ -435,16 +421,6 @@ export class AdminService {
       );
 
       await queryRunner.commitTransaction();
-
-      //* Log the action
-      await this.auditService.createLog({
-        action: AuditAction.USER_UNBANNED,
-        resource: AuditResource.USER,
-        userId: adminId,
-        metadata: {
-          targetUserId: userId,
-        },
-      });
 
       this.logger.log(`User ${userId} unbanned by admin ${adminId}`);
       return { success: true, message: 'User unbanned successfully' };
@@ -487,17 +463,6 @@ export class AdminService {
 
       await queryRunner.manager.update(User, { id: userId }, updates);
       await queryRunner.commitTransaction();
-
-      //* Log the action
-      await this.auditService.createLog({
-        action: AuditAction.USER_ROLE_UPDATED,
-        resource: AuditResource.USER,
-        userId: adminId,
-        metadata: {
-          targetUserId: userId,
-          newRole: role,
-        },
-      });
 
       this.logger.log(
         `User ${userId} role updated to ${role} by admin ${adminId}`,
@@ -694,20 +659,9 @@ export class AdminService {
 
       await queryRunner.commitTransaction();
 
-      //* Log the action
-      await this.auditService.createLog({
-        action: AuditAction.POST_DELETED_BY_ADMIN,
-        resource: AuditResource.POST,
-        userId: adminId,
-        metadata: {
-          postId,
-          authorId: post.author.id,
-          reason,
-          mediaCount: post.media?.length || 0,
-        },
-      });
-
-      this.logger.log(`Post ${postId} deleted by admin ${adminId}`);
+      this.logger.log(
+        `Post ${postId} deleted by admin ${adminId}${reason ? ` (reason: ${reason})` : ''}`,
+      );
       return { success: true, message: 'Post deleted successfully' };
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -740,14 +694,6 @@ export class AdminService {
 
       await queryRunner.manager.restore(Post, { id: postId });
       await queryRunner.commitTransaction();
-
-      //* Log the action
-      await this.auditService.createLog({
-        action: AuditAction.POST_RESTORED_BY_ADMIN,
-        resource: AuditResource.POST,
-        userId: adminId,
-        metadata: { postId },
-      });
 
       this.logger.log(`Post ${postId} restored by admin ${adminId}`);
       return { success: true, message: 'Post restored successfully' };

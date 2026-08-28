@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import {
   Injectable,
   NotFoundException,
@@ -8,20 +7,23 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThan, IsNull } from 'typeorm';
+import { Repository } from 'typeorm';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 import {
   Notification,
   NotificationType,
 } from '../entities/notification.entity';
 import { User } from '../../auth/entities/user.entity';
-import { Post } from '../../posts/entities/post.entity';
-import { Reply } from '../../posts/entities/reply.entity';
 import { plainToInstance } from 'class-transformer';
 import { NotificationResponseDto } from '../dto/response-notification.dto';
 import { NotificationsGateway } from '../gateway/notifications.gateway';
 import { NotificationPreferenceService } from './notification-preference.service';
 import { PageMeta } from '@echo/shared';
 import { buildPageMeta } from '../../../common/pagination/build-page-meta';
+import { NOTIFICATIONS_QUEUE } from '../../../common/queue/queue.module';
+import { isUniqueViolation } from '../../../common/utils/db-errors';
+import { buildNotificationDedupeKey } from '../../../common/utils/notification-dedupe-key';
 
 export interface CreateNotificationData {
   type: NotificationType;
@@ -45,101 +47,64 @@ export class NotificationsService {
     @InjectRepository(Notification)
     private readonly notificationRepo: Repository<Notification>,
     @InjectRepository(User) private readonly userRepo: Repository<User>,
-    @InjectRepository(Post) private readonly postRepo: Repository<Post>,
-    @InjectRepository(Reply) private readonly replyRepo: Repository<Reply>,
 
     //* Services
     @Inject(forwardRef(() => NotificationsGateway))
     private readonly notificationGateway: NotificationsGateway,
     private readonly preferenceService: NotificationPreferenceService,
+    @InjectQueue(NOTIFICATIONS_QUEUE)
+    private readonly notificationsQueue: Queue,
   ) {}
 
+  //* Enqueue a single engagement-style notification (like/reply/repost/follow) — the
+  //* request path returns as soon as this resolves; the actual write + WS emit happen
+  //* in notifications-single.processor.ts, off the request path.
+  enqueueSingle(data: CreateNotificationData): Promise<unknown> {
+    return this.notificationsQueue.add('single', data);
+  }
+
+  //* Enqueue the "a followed author posted" fan-out — see
+  //* notifications-fan-out.processor.ts for the bulk-insert worker.
+  enqueueFanOut(payload: {
+    postId: string;
+    authorId: string;
+  }): Promise<unknown> {
+    return this.notificationsQueue.add('fan-out', payload);
+  }
+
   //TODO ==================== CREATE NOTIFICATION ====================
+  /** Called only from notifications-single.processor.ts (off the request path) — FKs +
+   * the validated HTTP boundary that produced `data` already guarantee recipient/actor/
+   * post/reply exist, so this no longer re-checks them per call (OPT-13). Dedup is a
+   * unique-index insert, not a 5-minute lookback query (see buildNotificationDedupeKey). */
   async createNotification(data: CreateNotificationData) {
-    try {
-      //* 1. Validate recipient exists
-      const recipient = await this.userRepo.findOneBy({ id: data.recipientId });
-      if (!recipient) {
-        this.logger.warn(`Recipient not found: ${data.recipientId}`);
-        throw new NotFoundException('Recipient not found');
-      }
+    //* 1. Prevent self-notifications (except for system notifications)
+    if (
+      data.recipientId === data.actorId &&
+      data.type !== NotificationType.SYSTEM
+    ) {
+      this.logger.log(`Skipping self-notification for user: ${data.actorId}`);
+      return null;
+    }
 
-      //* 2. Validate actor exists
-      const actor = await this.userRepo.findOneBy({ id: data.actorId });
-      if (!actor) {
-        this.logger.warn(`Actor not found: ${data.actorId}`);
-        throw new NotFoundException('Actor not found');
-      }
-
-      //* 3. Validate post exists if postId provided
-      let post;
-      if (data.postId) {
-        post = await this.postRepo.findOneBy({ id: data.postId });
-        if (!post) {
-          this.logger.warn(`Post not found: ${data.postId}`);
-          throw new NotFoundException('Post not found');
-        }
-      }
-
-      //* 4. Validate reply exists if replyId provided
-      let reply;
-      if (data.replyId) {
-        reply = await this.replyRepo.findOneBy({ id: data.replyId });
-        if (!reply) {
-          this.logger.warn(`Reply not found: ${data.replyId}`);
-          throw new NotFoundException('Reply not found');
-        }
-      }
-
-      //* 5. Prevent self-notifications (except for system notifications)
-      if (
-        data.recipientId === data.actorId &&
-        data.type !== NotificationType.SYSTEM
-      ) {
-        this.logger.log(`Skipping self-notification for user: ${data.actorId}`);
-        return null;
-      }
-
-      //* 6.Check notification preference before creating
-      const permission = await this.preferenceService.isNotificationAllowed(
-        data.recipientId,
-        data.type,
-        data.actorId,
-        data.metadata?.content,
+    //* 2. Check notification preference before creating
+    const permission = await this.preferenceService.isNotificationAllowed(
+      data.recipientId,
+      data.type,
+      data.actorId,
+      data.metadata?.content,
+    );
+    if (!permission.allowed) {
+      this.logger.log(
+        `Notification blocked by preferences: ${permission.reason}, type: ${data.type}, recipient: ${data.recipientId}`,
       );
-      if (!permission.allowed) {
-        this.logger.log(
-          `Notification blocked by preferences: ${permission.reason},type: ${data.type}, recipient: ${data.recipientId}`,
-        );
-        return undefined;
-      }
-      //* 6. Check for duplicate notifications (within last 5 minutes)
-      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-      const existingNotification = await this.notificationRepo.findOne({
-        where: {
-          type: data.type,
-          recipient: { id: data.recipientId },
-          actor: { id: data.actorId },
-          post: data.postId ? { id: data.postId } : IsNull(),
-          reply: data.replyId ? { id: data.replyId } : IsNull(),
-          message: data.messageId ? { id: data.messageId } : IsNull(),
-          createdAt: MoreThan(fiveMinutesAgo),
-        },
-      });
+      return null;
+    }
 
-      if (existingNotification) {
-        this.logger.log(
-          `Duplicate notification skipped for user: ${data.recipientId}`,
-        );
-        //? Format notification for client
-        return plainToInstance(NotificationResponseDto, existingNotification, {
-          excludeExtraneousValues: true,
-          exposeUnsetFields: false,
-        });
-      }
-
-      //* 7. Create and save notification
+    try {
+      //* 3. Create and save notification
       const notification = this.notificationRepo.create({
+        dedupeKey: buildNotificationDedupeKey(data),
         type: data.type,
         recipient: { id: data.recipientId },
         actor: { id: data.actorId },
@@ -151,52 +116,38 @@ export class NotificationsService {
         message: data.messageId ? { id: data.messageId } : undefined,
         conversationId: data.conversationId,
         messageId: data.messageId,
-
         metadata: data.metadata || {},
       });
 
       const savedNotification = await this.notificationRepo.save(notification);
-      savedNotification.actor = actor;
-      savedNotification.recipient = recipient;
-
-      if (data.postId) {
-        savedNotification.post = post;
-      }
-
-      if (data.replyId) {
-        savedNotification.reply = reply;
-      }
 
       this.logger.log(
         `Created ${data.type} notification for user: ${data.recipientId}`,
       );
-      //* 8.SEND REAL-TIME NOTIFICATION VIA WEBSOCKET
-      if (savedNotification) {
-        this.notificationGateway
-          .sendNotificationToUser(
-            data.recipientId,
-            plainToInstance(NotificationResponseDto, savedNotification, {
-              excludeExtraneousValues: true,
-              exposeUnsetFields: false,
-            }),
-          )
-          .catch((error) => {
-            this.logger.error('Failed to send websocket notification', error);
-          });
-      }
-      return;
+
+      //* 4. Send real-time notification via WebSocket (best-effort — a WS failure
+      //*    shouldn't fail/retry the job and re-hit the dedupe key as a no-op).
+      this.notificationGateway
+        .sendNotificationToUser(
+          data.recipientId,
+          plainToInstance(NotificationResponseDto, savedNotification, {
+            excludeExtraneousValues: true,
+            exposeUnsetFields: false,
+          }),
+        )
+        .catch((error) => {
+          this.logger.error('Failed to send websocket notification', error);
+        });
+
+      return savedNotification;
     } catch (error) {
-      this.logger.error(
-        `Error creating notification: ${error.message}`,
-        error.stack,
-      );
-
-      // Don't throw error for duplicate or self-notifications
-      if (error instanceof NotFoundException) {
-        throw error;
+      if (isUniqueViolation(error)) {
+        this.logger.log(
+          `Duplicate notification skipped for user: ${data.recipientId}`,
+        );
+        return null;
       }
-
-      return null; // Silent fail for other errors to not break main operations
+      throw error;
     }
   }
 
@@ -448,55 +399,6 @@ export class NotificationsService {
       return { deletedCount: result.affected ?? 0 };
     } catch (error) {
       console.log(error);
-    }
-  }
-
-  //TODO ==================== BATCH NOTIFICATION CREATION ====================
-  async createBatchNotifications(
-    notificationsData: CreateNotificationData[],
-  ): Promise<number> {
-    const queryRunner =
-      this.notificationRepo.manager.connection.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
-    try {
-      let createdCount = 0;
-      const userNotifications: Map<string, any[]> = new Map();
-      for (const data of notificationsData) {
-        try {
-          const notification = await this.createNotification(data);
-          if (notification) {
-            createdCount++;
-
-            //* Group notifications by user for batch websocket sending
-            if (!userNotifications.has(data.recipientId)) {
-              userNotifications.set(data.recipientId, []);
-            }
-            //* Format it and add it to the batch
-            userNotifications.get(data.recipientId)?.push(
-              plainToInstance(NotificationResponseDto, notification, {
-                excludeExtraneousValues: true,
-                exposeUnsetFields: false,
-              }),
-            );
-          }
-        } catch (error) {
-          //? Continue with next notification if one fails
-          this.logger.warn(
-            `Failed to create batch notification: ${error.message}`,
-          );
-        }
-      }
-
-      await queryRunner.commitTransaction();
-      return createdCount;
-    } catch (error) {
-      await queryRunner.rollbackTransaction();
-      this.logger.error(`Error creating batch notifications: ${error.message}`);
-      throw error;
-    } finally {
-      await queryRunner.release();
     }
   }
 

@@ -4,7 +4,6 @@ import {
   ForbiddenException,
   ConflictException,
   BadRequestException,
-  Inject,
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -26,10 +25,8 @@ import { PostResponseDto } from '../dto/post-response.dto';
 import { HashtagService } from './hashtag.service';
 import { MentionService } from './mention.service';
 import { Follow } from '../../users/follow/entities/follow.entity';
-import { NotificationType } from '../../notifications/entities/notification.entity';
 import { NotificationsService } from '../../notifications/services/notifications.service';
-import type { Cache } from 'cache-manager';
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { CacheService } from '../../../common/services/cache.service';
 import { PostStatusService } from './post-status.service';
 import type { Cursor, CursorPage, EditSpec, MediaMeta } from '@echo/shared';
 import { MediaResponseDto } from '../dto/media-response.dto';
@@ -60,16 +57,11 @@ export class PostsService {
     private readonly mentionService: MentionService,
     private readonly notificationService: NotificationsService,
     private readonly redisService: RedisService,
-    @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private readonly cacheService: CacheService,
   ) {}
 
   //TODO ==================== CREATE POST ====================
-  async createPost(
-    userId: string,
-    cdto: CreatePostDto,
-    ip?: string,
-    userAgent?: string,
-  ) {
+  async createPost(userId: string, cdto: CreatePostDto) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -141,35 +133,12 @@ export class PostsService {
           userId,
         );
       }
-      //* 5. Audit log
-      await this.auditService.createLog({
-        action: AuditAction.POST_CREATED,
-        resource: AuditResource.POST,
-        userId,
-        ip,
-        userAgent,
-        metadata: { postId: savedPost.id, mediaCount: verifiedMedia.length },
+      //* Enqueue the follower fan-out — the worker batches followers, bulk-inserts
+      //* notifications, and emits over WS, all off this request path (Phase 7).
+      await this.notificationService.enqueueFanOut({
+        postId: savedPost.id,
+        authorId: userId,
       });
-      //todo =========== find all users that follow this author and send notification
-      const followers = await this.followRepo.find({
-        where: {
-          followingId: userId,
-        },
-        select: ['followerId'],
-      });
-      const batchNotifications = followers.map((f) => ({
-        type: NotificationType.SYSTEM,
-        recipientId: f.followerId,
-        actorId: post.authorId,
-        postId: post.id,
-        metadata: {
-          content: post.content,
-        },
-      }));
-      //* Send notification to all the followers
-      await this.notificationService.createBatchNotifications(
-        batchNotifications,
-      );
       //* 6. Transform & Return post with relations
       const postWithRelations = await this.getPostWithRelations(savedPost.id);
       return {
@@ -208,7 +177,7 @@ export class PostsService {
     //* always computed live so an edit invalidates with a single key, no per-viewer guesswork.
     const cachedKey = `post:${postId}`;
     let post =
-      await this.cacheManager.get<
+      await this.cacheService.get<
         Awaited<ReturnType<PostsService['getPostWithRelations']>>
       >(cachedKey);
     let fromCache = true;
@@ -237,7 +206,7 @@ export class PostsService {
     });
 
     if (!fromCache) {
-      await this.cacheManager.set(cachedKey, post, 60_000);
+      await this.cacheService.set(cachedKey, post, 60);
     }
 
     const postStatus = await this.postStatusService.getPostStatus(
@@ -254,13 +223,7 @@ export class PostsService {
   }
 
   //TODO ==================== UPDATE POST ====================
-  async updatePost(
-    postId: string,
-    userId: string,
-    udto: UpdatePostDto,
-    ip?: string,
-    userAgent?: string,
-  ) {
+  async updatePost(postId: string, userId: string, udto: UpdatePostDto) {
     //* 1. Find post and verify ownership
     const post = await this.checkPostPermissions(postId, userId);
     const queryRunner = this.dataSource.createQueryRunner();
@@ -363,20 +326,11 @@ export class PostsService {
 
       //* 4. Invalidate the response cache — true invalidation now that content lives
       //*    under a viewer-independent key.
-      await this.cacheManager.del(`post:${postId}`);
-      await this.cacheManager.del(
+      await this.cacheService.delMany([
+        `post:${postId}`,
         `userposts:${post.author.username}:viewer:${userId}`,
-      );
+      ]);
 
-      //* 5. Audit log
-      await this.auditService.createLog({
-        action: AuditAction.POST_UPDATED,
-        resource: AuditResource.POST,
-        userId,
-        ip,
-        userAgent,
-        metadata: { postId, changes: Object.keys(udto) },
-      });
       const finalPost = await this.getPostWithRelations(postId);
       const postStatus = await this.postStatusService.getPostStatus(
         postId,
@@ -432,7 +386,7 @@ export class PostsService {
     //* 3. editSpec is already schema-validated at the DTO boundary (bounded
     //*    numbers + closed filter enum) — safe to persist directly.
     await this.mediaRepo.update(mediaId, { editSpec });
-    await this.cacheManager.del(`post:${postId}`);
+    await this.cacheService.del(`post:${postId}`);
 
     const updated = await this.mediaRepo.findOneBy({ id: mediaId });
     return plainToInstance(MediaResponseDto, updated, {
@@ -441,12 +395,7 @@ export class PostsService {
   }
 
   //TODO ==================== DELETE POST ====================
-  async deletePost(
-    postId: string,
-    userId: string,
-    ip?: string,
-    userAgent?: string,
-  ) {
+  async deletePost(postId: string, userId: string) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -475,20 +424,10 @@ export class PostsService {
       await queryRunner.commitTransaction();
 
       //* 4. Invalidate the response cache
-      await this.cacheManager.del(`post:${postId}`);
-      await this.cacheManager.del(
+      await this.cacheService.delMany([
+        `post:${postId}`,
         `userposts:${post.author.username}:viewer:${userId}`,
-      );
-
-      //* 5. Audit log
-      await this.auditService.createLog({
-        action: AuditAction.POST_DELETED,
-        resource: AuditResource.POST,
-        userId,
-        ip,
-        userAgent,
-        metadata: { postId, mediaCount: post.media?.length || 0 },
-      });
+      ]);
 
       return { message: 'Post deleted successfully' };
     } catch (error) {

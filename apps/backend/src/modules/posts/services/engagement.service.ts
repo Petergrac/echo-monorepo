@@ -4,13 +4,11 @@ import {
   ForbiddenException,
   ConflictException,
   BadRequestException,
-  Inject,
   Logger,
 } from '@nestjs/common';
 import { isUniqueViolation } from '../../../common/utils/db-errors';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Not, QueryRunner, Repository } from 'typeorm';
-import { AuditLogService } from '../../../common/services/audit.service';
 import { CloudinaryService } from '../../../common/cloudinary/cloudinary.service';
 import { Bookmark } from '../entities/bookmark.entity';
 import { Reply } from '../entities/reply.entity';
@@ -20,7 +18,6 @@ import { Media } from '../entities/media.entity';
 import { CreateReplyDto, UpdateReplyDto } from '../dto/create-reply.dto';
 import { CreateRepostDto } from '../dto/create-repost.dto';
 import { Like } from '../entities/post-like.entity';
-import { AuditAction, AuditResource } from '../../../common/enums/audit.enums';
 import { plainToInstance } from 'class-transformer';
 import { PostResponseDto } from '../dto/post-response.dto';
 import { UserResponseDto } from '../../auth/dto/user-response.dto';
@@ -30,8 +27,7 @@ import { NotificationsService } from '../../notifications/services/notifications
 import { NotificationType } from '../../notifications/entities/notification.entity';
 import { HashtagService } from './hashtag.service';
 import { PostStatusService } from './post-status.service';
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import type { Cache } from 'cache-manager';
+import { CacheService } from '../../../common/services/cache.service';
 import { buildPageMeta } from '../../../common/pagination/build-page-meta';
 import { MediaMeta } from '@echo/shared';
 
@@ -48,10 +44,9 @@ export class EngagementService {
     @InjectRepository(Repost) private readonly repostRepo: Repository<Repost>,
     @InjectRepository(Post) private readonly postRepo: Repository<Post>,
     @InjectRepository(Media) private readonly mediaRepo: Repository<Media>,
-    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
+    private readonly cacheService: CacheService,
 
     //* Services
-    private readonly auditService: AuditLogService,
     private readonly cloudinary: CloudinaryService,
     private readonly dataSource: DataSource,
     private readonly mentionService: MentionService,
@@ -61,28 +56,20 @@ export class EngagementService {
   ) {}
 
   //TODO ==================== TOGGLE LIKE ====================
-  async toggleLike(
-    postId: string,
-    userId: string,
-    ip?: string,
-    userAgent?: string,
-  ) {
+  async toggleLike(postId: string, userId: string) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
-      //* 0.Invalidate the cached post
-      const cachedKey = `post:${postId}:viewer:${userId}`;
-      await this.cacheManager.del(cachedKey);
+      //* 0.Invalidate the cached post (likeCount is part of the cached response)
+      await this.cacheService.del(`post:${postId}`);
       //* 1. Check if post exists
       const post = await this.postRepo.findOne({
         where: { id: postId },
         relations: ['author'],
       });
       if (!post) throw new NotFoundException('Post not found');
-      const feedKey = `userposts:${post.author.username}:viewer:${userId}`;
-      await this.cacheManager.del(feedKey);
       //* 2. Check for existing like
       const existingLike = await this.likeRepo.findOne({
         where: { post: { id: postId }, user: { id: userId } },
@@ -111,14 +98,6 @@ export class EngagementService {
           1,
         );
         action = 'LIKED';
-
-        //* 4.1 Send notification
-        await this.notificationService.createNotification({
-          type: NotificationType.LIKE,
-          recipientId: post.authorId,
-          actorId: userId,
-          postId: postId,
-        });
       } else {
         //* 5. Create new like. The (post, user) unique index is the idempotency key
         //*    (DDIA reliability) — see the outer catch for how a lost insert race
@@ -135,29 +114,20 @@ export class EngagementService {
           1,
         );
         action = 'LIKED';
-        //* 5.1 Send notification(NEW)
-        await this.notificationService.createNotification({
+      }
+
+      await queryRunner.commitTransaction();
+
+      //* 6. Send notification + audit log — off the request path, after commit
+      //*    (neither was ever transactionally tied to the queryRunner anyway).
+      if (action === 'LIKED') {
+        await this.notificationService.enqueueSingle({
           type: NotificationType.LIKE,
           recipientId: post.authorId,
           actorId: userId,
           postId: postId,
         });
       }
-
-      await queryRunner.commitTransaction();
-
-      //* 6. Audit log
-      await this.auditService.createLog({
-        action:
-          action === 'LIKED'
-            ? AuditAction.POST_LIKED
-            : AuditAction.POST_UNLIKED,
-        resource: AuditResource.POST,
-        userId,
-        ip,
-        userAgent,
-        metadata: { postId, action },
-      });
 
       return { status: action, postId };
     } catch (error) {
@@ -247,28 +217,20 @@ export class EngagementService {
   }
 
   //TODO ==================== TOGGLE BOOKMARK ====================
-  async toggleBookmark(
-    postId: string,
-    userId: string,
-    ip?: string,
-    userAgent?: string,
-  ) {
+  async toggleBookmark(postId: string, userId: string) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
       //* 0.Invalidate the cached post
-      const cachedKey = `post:${postId}:viewer:${userId}`;
-      await this.cacheManager.del(cachedKey);
+      await this.cacheService.del(`post:${postId}`);
       //* 1. Check if post exists
       const post = await this.postRepo.findOne({
         where: { id: postId },
         relations: ['author'],
       });
       if (!post) throw new NotFoundException('Post not found');
-      const feedKey = `userposts:${post.author.username}:viewer:${userId}`;
-      await this.cacheManager.del(feedKey);
       //* 2. Check for existing bookmark
       const existingBookmark = await this.bookmarkRepo.findOne({
         where: { post: { id: postId }, user: { id: userId } },
@@ -296,19 +258,6 @@ export class EngagementService {
       }
 
       await queryRunner.commitTransaction();
-
-      //* 6. Audit log
-      await this.auditService.createLog({
-        action:
-          action === 'BOOKMARKED'
-            ? AuditAction.POST_BOOKMARKED
-            : AuditAction.POST_UNBOOKMARKED,
-        resource: AuditResource.POST,
-        userId,
-        ip,
-        userAgent,
-        metadata: { postId, action },
-      });
 
       return { status: action, postId };
     } catch (error) {
@@ -501,8 +450,6 @@ export class EngagementService {
     postId: string,
     userId: string,
     createReplyDto: CreateReplyDto,
-    ip?: string,
-    userAgent?: string,
   ) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -512,8 +459,7 @@ export class EngagementService {
 
     try {
       //* 0.Invalidate the cached post
-      const cachedKey = `post:${postId}:viewer:${userId}`;
-      await this.cacheManager.del(cachedKey);
+      await this.cacheService.del(`post:${postId}`);
       //* 1. Check if post exists
       const post = await this.postRepo.findOne({
         where: { id: postId },
@@ -521,9 +467,6 @@ export class EngagementService {
         relations: ['author'],
       });
       if (!post) throw new NotFoundException('Post not found');
-      //* Invalidate cached feed
-      const feedKey = `userposts:${post.author.username}:viewer:${userId}`;
-      await this.cacheManager.del(feedKey);
       //* 2. Validate parent reply if provided
       if (createReplyDto.parentReplyId) {
         const parentReply = await this.replyRepo.findOneBy({
@@ -573,7 +516,7 @@ export class EngagementService {
       await queryRunner.commitTransaction();
 
       //* 8. Send notification
-      await this.notificationService.createNotification({
+      await this.notificationService.enqueueSingle({
         type: NotificationType.REPLY,
         recipientId: post.authorId,
         actorId: userId,
@@ -589,21 +532,6 @@ export class EngagementService {
         userId,
         savedReply.id,
       );
-
-      //* 10. Audit log
-      await this.auditService.createLog({
-        action: AuditAction.REPLY_CREATED,
-        resource: AuditResource.REPLY,
-        userId,
-        ip,
-        userAgent,
-        metadata: {
-          postId,
-          replyId: savedReply.id,
-          parentReplyId: createReplyDto.parentReplyId,
-          mediaCount: uploadedResponse.length,
-        },
-      });
 
       const replyWithRelation = await this.getReplyWithRelations(savedReply.id);
 
@@ -628,8 +556,6 @@ export class EngagementService {
     userId: string,
     updateDto: UpdateReplyDto,
     replyId: string,
-    ip?: string,
-    userAgent?: string,
   ) {
     const queryRunner = this.dataSource.manager.connection.createQueryRunner();
     await queryRunner.connect();
@@ -698,7 +624,7 @@ export class EngagementService {
       await queryRunner.commitTransaction();
 
       //* 8. Send notification
-      await this.notificationService.createNotification({
+      await this.notificationService.enqueueSingle({
         type: NotificationType.REPLY,
         recipientId: updatedReply.authorId,
         actorId: userId,
@@ -714,21 +640,6 @@ export class EngagementService {
         userId,
         updatedReply.id,
       );
-
-      //* 10. Audit log
-      await this.auditService.createLog({
-        action: AuditAction.REPLY_UPDATED,
-        resource: AuditResource.REPLY,
-        userId,
-        ip,
-        userAgent,
-        metadata: {
-          postId,
-          replyId: updatedReply.id,
-          parentReplyId: updateDto.parentReplyId,
-          mediaCount: uploadedResponse.length,
-        },
-      });
 
       const replyWithRelation = await this.getReplyWithRelations(
         updatedReply.id,
@@ -811,12 +722,7 @@ export class EngagementService {
     };
   }
   //TODO ==================== DELETE REPLY ====================
-  async deleteReply(
-    replyId: string,
-    userId: string,
-    ip?: string,
-    userAgent?: string,
-  ) {
+  async deleteReply(replyId: string, userId: string) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -862,16 +768,6 @@ export class EngagementService {
       await queryRunner.manager.softDelete(Reply, replyId);
       await queryRunner.commitTransaction();
 
-      //* 5. Audit log
-      await this.auditService.createLog({
-        action: AuditAction.REPLY_DELETED,
-        resource: AuditResource.REPLY,
-        userId,
-        ip,
-        userAgent,
-        metadata: { replyId, mediaCount: reply.media?.length || 0 },
-      });
-
       return { message: 'Reply deleted successfully' };
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -886,15 +782,12 @@ export class EngagementService {
     postId: string,
     userId: string,
     createRepostDto?: CreateRepostDto,
-    ip?: string,
-    userAgent?: string,
   ) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
-    //* 0.Invalidate the cached post
-    const cachedKey = `post:${postId}:viewer:${userId}`;
-    await this.cacheManager.del(cachedKey);
+    //* 0.Invalidate the cached post (repostCount is part of the cached response)
+    await this.cacheService.del(`post:${postId}`);
     try {
       //* 1. Check if post exists
       const originalPost = await this.postRepo.findOne({
@@ -903,8 +796,6 @@ export class EngagementService {
       });
       if (!originalPost) throw new NotFoundException('Post not found');
 
-      const feedKey = `userposts:${originalPost.author.username}:viewer:${userId}`;
-      await this.cacheManager.del(feedKey);
       //* 2. Check for existing repost
       const existingRepost = await this.repostRepo.findOne({
         where: {
@@ -943,13 +834,6 @@ export class EngagementService {
           1,
         );
         action = 'REPOSTED';
-        //* 4.1 Send notification
-        await this.notificationService.createNotification({
-          type: NotificationType.REPOST,
-          recipientId: originalPost.authorId,
-          actorId: userId,
-          postId: postId,
-        });
       } else if (
         existingRepost &&
         existingRepost.deletedAt &&
@@ -964,13 +848,6 @@ export class EngagementService {
           1,
         );
         action = 'REPOSTED';
-        //* 4.1 Send notification
-        await this.notificationService.createNotification({
-          type: NotificationType.REPOST,
-          recipientId: originalPost.authorId,
-          actorId: userId,
-          postId: postId,
-        });
       } else {
         //* 5. Create new repost
         const newRepost = this.repostRepo.create({
@@ -986,29 +863,19 @@ export class EngagementService {
           1,
         );
         action = 'REPOSTED';
-        //* 5.1 Send notification
-        await this.notificationService.createNotification({
+      }
+
+      await queryRunner.commitTransaction();
+
+      //* 6. Send notification — off the request path, after commit.
+      if (action === 'REPOSTED') {
+        await this.notificationService.enqueueSingle({
           type: NotificationType.REPOST,
           recipientId: originalPost.authorId,
           actorId: userId,
           postId: postId,
         });
       }
-
-      await queryRunner.commitTransaction();
-
-      //* 6. Audit log
-      await this.auditService.createLog({
-        action:
-          action === 'REPOSTED'
-            ? AuditAction.POST_REPOSTED
-            : AuditAction.POST_UNREPOSTED,
-        resource: AuditResource.REPOST,
-        userId,
-        ip,
-        userAgent,
-        metadata: { postId, action, hasContent: !!createRepostDto?.content },
-      });
 
       return { status: action, postId };
     } catch (error) {

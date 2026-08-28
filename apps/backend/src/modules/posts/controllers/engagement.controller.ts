@@ -77,9 +77,7 @@ export class EngagementController {
     @Req() req: Request,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
-    return this.engagementService.toggleLike(postId, userId, ip, userAgent);
+    return this.engagementService.toggleLike(postId, userId);
   }
 
   @ApiOperation({
@@ -192,14 +190,7 @@ export class EngagementController {
     @Param('id', new ParseUUIDPipe()) postId: string,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
-    return await this.engagementService.toggleBookmark(
-      postId,
-      userId,
-      ip,
-      userAgent,
-    );
+    return await this.engagementService.toggleBookmark(postId, userId);
   }
 
   @ApiOperation({
@@ -271,15 +262,7 @@ export class EngagementController {
     @Param('id', new ParseUUIDPipe()) postId: string,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
-    return await this.engagementService.createReply(
-      postId,
-      userId,
-      dto,
-      ip,
-      userAgent,
-    );
+    return await this.engagementService.createReply(postId, userId, dto);
   }
 
   @ApiOperation({
@@ -322,15 +305,11 @@ export class EngagementController {
     @Param('replyId', new ParseUUIDPipe()) replyId: string,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
     return await this.engagementService.patchReply(
       postId,
       userId,
       dto,
       replyId,
-      ip,
-      userAgent,
     );
   }
 
@@ -444,9 +423,7 @@ export class EngagementController {
     @Param('id', new ParseUUIDPipe()) replyId: string,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
-    return this.engagementService.deleteReply(replyId, userId, ip, userAgent);
+    return this.engagementService.deleteReply(replyId, userId);
   }
 
   /**
@@ -485,15 +462,7 @@ export class EngagementController {
     @Param('id', new ParseUUIDPipe()) postId: string,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
-    return await this.engagementService.createRepost(
-      postId,
-      userId,
-      dto,
-      ip,
-      userAgent,
-    );
+    return await this.engagementService.createRepost(postId, userId, dto);
   }
 
   @ApiOperation({

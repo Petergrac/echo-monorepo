@@ -8,7 +8,10 @@ describe('decodeRequestCursor', () => {
   });
 
   it('round-trips a cursor minted by encodeCursor', () => {
-    const cursor = encodeCursor({ createdAt: '2026-01-01T00:00:00.000Z', id: 'p1' });
+    const cursor = encodeCursor({
+      createdAt: '2026-01-01T00:00:00.000Z',
+      id: 'p1',
+    });
     expect(decodeRequestCursor(cursor)).toEqual({
       createdAt: '2026-01-01T00:00:00.000Z',
       id: 'p1',

@@ -62,9 +62,7 @@ export class PostsController {
   @Post()
   async createPost(@Req() req: Request, @Body() body: CreatePostDto) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
-    return await this.postsService.createPost(userId, body, ip, userAgent);
+    return await this.postsService.createPost(userId, body);
   }
 
   @ApiOperation({
@@ -135,9 +133,7 @@ export class PostsController {
     @Req() req: Request,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
-    return this.postsService.updatePost(postId, userId, dto, ip, userAgent);
+    return this.postsService.updatePost(postId, userId, dto);
   }
 
   @ApiOperation({
@@ -203,9 +199,7 @@ export class PostsController {
     @Req() req: Request,
   ) {
     const userId = (req.user as { userId: string }).userId;
-    const ip = req.ip;
-    const userAgent = req.get('user-agent');
-    return this.postsService.deletePost(postId, userId, ip, userAgent);
+    return this.postsService.deletePost(postId, userId);
   }
 
   @ApiOperation({

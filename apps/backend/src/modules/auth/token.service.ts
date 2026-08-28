@@ -9,8 +9,7 @@ import * as argon2 from 'argon2';
 import { InjectRepository } from '@nestjs/typeorm';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { DataSource, MoreThan, Repository } from 'typeorm';
-import { AuditLogService } from '../../common/services/audit.service';
-import { AuditAction, AuditResource } from '../../common/enums/audit.enums';
+import { AuditAction } from '../../common/enums/audit.enums';
 import { EmailToken, EmailTokenType } from './entities/email-token.entity';
 import { User } from './entities/user.entity';
 import { AuditLog } from './entities/audit-log.entity';
@@ -23,7 +22,6 @@ export class TokenService {
     private readonly refreshTokenRepo: Repository<RefreshToken>,
     @InjectRepository(EmailToken)
     private readonly emailTokenRepo: Repository<EmailToken>,
-    private readonly auditService: AuditLogService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -126,14 +124,6 @@ export class TokenService {
         { id: candidate.id },
         { revoked: true, lastUsedAt: new Date() },
       );
-      //? audit it (if the token is expired or invalid)
-      await this.auditService.createLog({
-        action: AuditAction.REUSED_REFRESH_TOKEN,
-        resource: AuditResource.AUTH,
-        ip,
-        userAgent,
-        userId: candidate.user.id,
-      });
       throw new ForbiddenException('Refresh token invalid or expired'); //* Need to login to get a new refresh token
     }
     //! Someone is trying to reuse a revoked token
@@ -143,16 +133,6 @@ export class TokenService {
         { user: { id: candidate.user.id }, revoked: false },
         { revoked: true },
       );
-      await this.auditService.createLog({
-        action: AuditAction.SUSPICIOUS_ACTIVITY,
-        resource: AuditResource.AUTH,
-        ip,
-        userAgent,
-        userId: candidate.user.id,
-        metadata: {
-          token: candidate.tokenId,
-        },
-      });
       throw new ForbiddenException('This token has been used.');
     }
     //* 4.Revoke specific token candidate & audit
@@ -160,14 +140,6 @@ export class TokenService {
       { id: candidate.id },
       { revoked: true, lastUsedAt: new Date() },
     );
-    //* Audit the token rotation
-    await this.auditService.createLog({
-      action: AuditAction.REFRESH_TOKEN_ROTATED,
-      resource: AuditResource.AUTH,
-      ip,
-      userAgent,
-      userId: candidate.user.id,
-    });
     //* 5. Create new token and return compound
     const newCompound = await this.createRefreshToken(
       candidate.user.id,
@@ -199,14 +171,6 @@ export class TokenService {
         },
         { revoked: true },
       );
-      //* 2.Audit the action
-      await this.auditService.createLog({
-        action: AuditAction.LOGOUT,
-        resource: AuditResource.AUTH,
-        metadata: {
-          userId,
-        },
-      });
     } catch (error) {
       console.log(error);
       throw error;
@@ -252,11 +216,6 @@ export class TokenService {
         { id: candidate.id },
         { revoked: true, lastUsedAt: new Date() },
       );
-      await this.auditService.createLog({
-        action: AuditAction.LOGOUT,
-        resource: AuditResource.AUTH,
-        userId: candidate.user.id,
-      });
     }
   }
   /*

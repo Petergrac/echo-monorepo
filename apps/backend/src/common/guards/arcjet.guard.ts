@@ -36,7 +36,7 @@ export class CustomArcjetGuard implements CanActivate {
     //* handler throws) would otherwise crash with "Converting circular
     //* structure to JSON".
     const arcjetReq: ArcjetNestRequest = {
-      headers: req.headers as Record<string, string | string[] | undefined>,
+      headers: req.headers,
       method: req.method,
       url: req.url,
       body: req.body,
@@ -45,9 +45,10 @@ export class CustomArcjetGuard implements CanActivate {
       host: req.hostname,
       socket: {
         remoteAddress: req.socket?.remoteAddress,
-        encrypted: req.socket && 'encrypted' in req.socket
-          ? Boolean((req.socket as { encrypted?: boolean }).encrypted)
-          : false,
+        encrypted:
+          req.socket && 'encrypted' in req.socket
+            ? Boolean((req.socket as { encrypted?: boolean }).encrypted)
+            : false,
       },
       id: userId ?? '',
     };

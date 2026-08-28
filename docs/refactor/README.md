@@ -79,7 +79,7 @@ Each phase doc uses task checkboxes:
 | 4 Real-time & scale | `[x]` (live-verified against `docker compose up`: cross-instance delivery, idempotent retry, ticket auth, matching online-users, CORS — see phase doc's Implementation status) |
 | 5 Posts, feed & features | `[~]` (implemented + typecheck/lint/build/unit tests pass; not yet live-verified against `docker compose up` — see phase doc) |
 | 6 Web BFF & Server Components | `[x]` (live-verified against `docker compose up`: SSR auth + prefetch, middleware single-flight refresh with rotated cookies, protected-route gating, new auth pages — see phase doc's Implementation status) |
-| 7 Performance & Scale | `[ ]` |
+| 7 Performance & Scale | `[~]` (BullMQ + async notification fan-out, global enqueued audit interceptor, and cache-manager→single-Redis consolidation implemented, `pnpm build`/`lint` clean; not yet live-verified against `docker compose up`, no before/after timing numbers or fan-out query-count test yet — see phase doc's Implementation status) |
 | 8 Admin (production-grade) | `[ ]` |
 | 9 Cleanup & hardening | `[ ]` |
 

@@ -11,16 +11,13 @@ import { SnakeNamingStrategy } from 'typeorm-naming-strategy';
 import { CustomArcjetGuard } from './common/guards/arcjet.guard';
 import { UsersModule } from './modules/users/users.module';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import KeyvRedis from '@keyv/redis';
-import { CacheModule } from '@nestjs/cache-manager';
-import { Keyv } from 'keyv';
-import { CacheableMemory } from 'cacheable';
 import { ChatModule } from './modules/chat/chat.module';
 import { SearchModule } from './modules/search/search.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
 import { SentryModule } from '@sentry/nestjs/setup';
 import { RedisModule } from './common/redis/redis.module';
+import { QueueModule } from './common/queue/queue.module';
 
 @Module({
   imports: [
@@ -67,23 +64,9 @@ import { RedisModule } from './common/redis/redis.module';
         },
       ],
     }),
-    CacheModule.registerAsync({
-      isGlobal: true,
-      useFactory: (cfg: ConfigService) => {
-        return {
-          //* Using multiple stores
-          stores: [
-            new Keyv({
-              store: new CacheableMemory({ ttl: 60000, lruSize: 5000 }),
-            }),
-            new KeyvRedis(cfg.get<string>('REDIS_URL')),
-          ],
-        };
-      },
-      inject: [ConfigService],
-    }),
     ScheduleModule.forRoot(),
     RedisModule,
+    QueueModule,
     CommonModule,
     AuthModule,
     PostsModule,

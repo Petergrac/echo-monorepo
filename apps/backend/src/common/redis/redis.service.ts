@@ -53,4 +53,16 @@ export class RedisService {
   incrby(key: string, amount: number): Promise<number> {
     return this.client.incrby(key, amount);
   }
+
+  /** One pipelined round trip for N keys instead of N sequential DELs. */
+  async delMany(keys: string[]): Promise<number> {
+    if (keys.length === 0) return 0;
+    const results = await this.client
+      .pipeline(keys.map((key) => ['del', key]))
+      .exec();
+    return (results ?? []).reduce(
+      (total, [, count]) => total + (typeof count === 'number' ? count : 0),
+      0,
+    );
+  }
 }

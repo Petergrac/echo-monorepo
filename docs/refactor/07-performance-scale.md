@@ -15,106 +15,113 @@ OPT-6, OPT-7, OPT-9, OPT-10, OPT-13, OPT-14 (OPT-4/5/8/11 land in Phases 5/2).
 
 ## 1. Job queue (BullMQ on the existing Redis) — the backbone
 
-- [ ] Add **BullMQ** (Redis already in the stack for cache + socket adapter). Define queues:
-      `notifications`, `audit`, `feed`, `media-cleanup`. Register processors as Nest providers;
-      run workers in-process for dev and as separate worker processes in prod (they scale
-      independently of the API — a DDIA "separation of concerns for load" win).
-- [ ] The request path's job is: **do the write, enqueue, return.** Nothing that can be deferred
-      blocks the user's response.
+- [x] Add **BullMQ** (Redis already in the stack for cache + socket adapter). Queues added:
+      `notifications`, `audit` (only the queues with a concrete job today — `feed`/
+      `media-cleanup` deferred until a real job needs them; see `common/queue/queue.module.ts`).
+      Own dedicated ioredis connection (`maxRetriesPerRequest: null`), separate from
+      `RedisModule`'s general-purpose/pub-sub clients.
+- [x] The request path's job is: **do the write, enqueue, return.** `createPost` and the
+      like/reply/repost/follow paths enqueue and return without awaiting notification delivery.
 
 ## 2. Notification fan-out rewrite (OPT-1, OPT-2, OPT-7)
 
-- [ ] **Post create → enqueue one `fan-out` job** with `{ postId, authorId }`; return immediately.
-      The worker:
+- [x] **Post create → enqueue one `fan-out` job** with `{ postId, authorId }`; return immediately.
+      `NotificationsProcessor.handleFanOut` (`modules/notifications/queue/notifications.processor.ts`):
       - loads the author + post **once**,
-      - fetches follower ids in **batches** (keyset over the follow table),
-      - **bulk-filters** by notification preferences in one query (not per recipient),
-      - **bulk-inserts** notifications (`insert … values (…)` in chunks),
-      - deduplicates via a unique partial index instead of a per-row `findOne`,
-      - batch-emits over WebSocket (grouped per user).
-- [ ] **Engagement notifications** (like/reply/repost) enqueue a single-notification job instead
-      of `await`ing `createNotification` inside the transaction.
-- [ ] **Delete the sham transaction** in `createBatchNotifications`; the worker owns batching.
-- [ ] Drop redundant existence checks in `createNotification` (OPT-13) — FKs + a validated
+      - fetches follower ids in **batches** (keyset over the follow table, 500/page),
+      - **bulk-filters** by notification preferences in one query
+        (`NotificationPreferenceService.filterAllowedRecipients`),
+      - **bulk-inserts** notifications via `insert().values(...).orIgnore()`,
+      - deduplicates via a non-null `dedupeKey` unique index instead of a per-row `findOne`
+        window query (see `common/utils/notification-dedupe-key.ts` for why a unique constraint
+        on the nullable FK columns wouldn't actually dedupe — NULL never equals NULL in Postgres),
+      - emits over WebSocket per recipient (grouped, cheap no-op for offline users).
+- [x] **Engagement notifications** (like/reply/repost/follow/mention) enqueue a single-notification
+      job (`NotificationsService.enqueueSingle`) instead of `await`ing `createNotification` inline;
+      standardized to enqueue **after** `commitTransaction()` everywhere (previously inconsistent).
+- [x] **Delete the sham transaction** in `createBatchNotifications` — the method is deleted; the
+      fan-out processor's bulk insert is the only batch path now.
+- [x] Drop redundant existence checks in `createNotification` (OPT-13) — FKs + a validated
       boundary already guarantee them.
 
 ## 3. Audit trail — global interceptor, enqueued (OPT-3)
 
-Replace the ~20 scattered, synchronous `await auditService.createLog(...)` calls with **one global
-`AuditTrailInterceptor`** (we have a proven reference implementation to adapt). The interceptor
-auto-captures every mutating request; nothing is logged by hand in a service again.
+Replaced the manual `await auditService.createLog(...)` calls in mutating-request paths with one
+global `AuditTrailInterceptor`.
 
-- [ ] **Adopt the reference `AuditTrailInterceptor`** (register global): it intercepts
-      POST/PUT/PATCH/DELETE, resolves `requestId`/correlation id, `actorType`
-      (USER/API_KEY/ANONYMOUS/SYSTEM), `resource`, `resourceId`, `ip`, `userAgent`, and logs on
-      **both** success (`tap`) and failure (`catchError` → status, `errorCode`, `errorMessage`,
-      then rethrow), with `durationMs`, `statusCode`, `severity`, `outcome`. Logs **`bodyKeys`,
-      not body values** (no secret leakage).
-- [ ] **Rewrite `inferResource`/`inferAction` for Echo's routes** (posts, replies, likes,
-      bookmarks, reposts, follows, messages, conversations, users, auth, admin) — the reference's
-      maps are its own domain (api-keys/mpesa/payments).
-- [ ] **`createLog` enqueues, doesn't write inline.** The interceptor's `void createLog(...)`
-      stays, but `AuditLogService.createLog` pushes to the **BullMQ `audit` queue**; a worker
-      **bulk-inserts**. This is what takes audit fully off the request path (the reference still
-      writes one row per request inline — Echo shouldn't).
-- [ ] **`@Audit()` decorator override** for semantic/toggle actions the generic inference can't
-      name (LIKE vs UNLIKE, FOLLOW vs UNFOLLOW): the decorator declares `{ resource, action }` or
-      an `action(res)` resolver that reads the handler's `{ status }` response. Auto-inference is
-      the default; the decorator is the precision escape hatch.
-- [ ] **Expand the `AuditLog` entity** with the richer columns (`requestId`, `actorType`,
-      `httpMethod`, `path`, `resourceId`, `statusCode`, `success`, `severity`, `outcome`,
-      `durationMs`, `errorCode`, `errorMessage`, `occurredAt`) — trivial under `synchronize:true`.
-      Index `(createdAt)`, `(userId, createdAt)`, `(action)` for the admin viewer's filters.
-- [ ] **Redaction allow/deny list** so no reset/verify tokens or secrets land in `metadata`
-      (params/query are logged — scrub sensitive keys).
-- [ ] **Delete** every manual `auditService.createLog(...)` from services (posts, engagement,
-      admin, auth). Admin actions (ban/role/delete) are still audited — now automatically, with
-      the acting admin as actor.
-- [ ] **Reliability nuance:** the interceptor fires after the handler resolves (post-commit) —
-      correct for ~all audit. For the few must-never-lose security actions, use the transactional
-      **outbox** (§6.1) instead so the record can't be lost on a crash between commit and enqueue.
+- [x] **`AuditTrailInterceptor`** (registered as `APP_INTERCEPTOR` in `common/module/common.module.ts`):
+      intercepts POST/PUT/PATCH/DELETE, resolves `actorType`/`userId` from `req.user`, `resource`/
+      `resourceId`, `ip`, `userAgent`, and logs on both `tap` (success) and `catchError` (failure,
+      then rethrow), with `durationMs`, `statusCode`, `severity`, `outcome`. Logs **`bodyKeys`, not
+      body values**; `params`/`query` pass through a redaction deny-list
+      (`common/interceptors/audit-trail.interceptor.ts`). Also logs `Logger.debug` timing for
+      *every* request (not just mutations) — this is §7's measurement.
+- [x] **`inferResource`/`inferAction` for Echo's routes**: a static `METHOD path` → `{resource,
+      action}` map (`common/interceptors/audit-route-map.ts`) covering posts, engagement, follow,
+      users, chat, notifications, auth, admin. Toggle routes (like/bookmark/repost/follow) resolve
+      their action from the handler's own `{ status }` response field, no decorator needed.
+- [x] **`@Audit()` decorator override** (`common/decorators/audit.decorator.ts`) used on
+      `AuthController.login`/`refresh` where the outcome hinges on the thrown exception (banned vs
+      bad-credentials both/either throw the same-shaped errors; REUSED_REFRESH_TOKEN vs
+      SUSPICIOUS_ACTIVITY both throw a 403 — only the message disambiguates).
+- [x] **Audit jobs enqueue, don't write inline.** `AuditProcessor`
+      (`common/queue/audit.processor.ts`) buffers incoming jobs in memory and flushes with one
+      bulk `INSERT` on a size/time threshold — the same buffer+flush shape as
+      `FlushViewCountsTask`, not a new pattern.
+- [x] **Expanded the `AuditLog` entity** with `requestId`, `actorType`, `httpMethod`, `path`,
+      `resourceId`, `statusCode`, `success`, `severity`, `outcome`, `durationMs`, `errorCode`,
+      `errorMessage`, `occurredAt`. Indexes on `(createdAt)`, `(userId, createdAt)`, `(action)`.
+- [x] **Redaction deny-list** (password/token/secret/authorization keys) applied to logged
+      params/query.
+- [x] **Deleted the manual `auditService.createLog(...)` calls tied to mutating requests** across
+      `auth.service.ts`, `token.service.ts`, `users.service.ts`, `follow.service.ts`,
+      `posts.service.ts`, `engagement.service.ts`, `admin.service.ts` (31 call sites). **Kept
+      manual**, deliberately: Arcjet guard's 4 calls (pre-handler risk signals, not a completed
+      request's outcome) and 6 GET-triggered "viewed" calls (`PROFILE_VIEWED` x3,
+      `POST_VIEWED` x2, `PROFILE_VIEWED_FOLLOWERS`) — the interceptor only covers mutating verbs,
+      and these were never mutation audit to begin with.
+- [ ] **Reliability nuance (deferred):** the interceptor fires after the handler resolves — fine
+      for ~all audit here; no current action was flagged as needing the transactional outbox.
 
 ## 4. View-count buffering (OPT-4, shared with Phase 5)
 
-- [ ] Impressions do `INCRBY viewbuf:{postId}` in Redis; a scheduled flusher applies the buffered
-      deltas to Postgres in one batched update per window. No per-impression `UPDATE`. Don't count
-      an author viewing their own list.
+- [x] Already implemented in Phase 5 — `RedisService.incrby` + `viewbuf:dirty` set,
+      `FlushViewCountsTask` bulk-flushes every minute. Nothing to redo here.
 
 ## 5. Caching layer redesign (OPT-6, OPT-10, OPT-14, OPT-15)
 
-- [ ] **Migrate the cache onto the single `ioredis` `RedisModule`** (from Phase 4) and retire the
-      `cache-manager`+Keyv setup. Today's cache has a **per-instance in-memory tier**
-      (`CacheableMemory`) that other instances can't invalidate — a write on instance A leaves
-      instance B's in-memory copy stale for its TTL (OPT-15). Also delete the empty, unused
-      `common/services/cache.service.ts`.
-- [ ] **L1 decision (document it):** default to **Redis-only** for cross-instance coherence
-      (simplest, correct). If profiling shows Redis round-trips are hot, add a small in-memory L1
-      **with pub/sub invalidation** — on any write, publish an invalidation so every instance
-      evicts its L1. Never keep an L1 without cross-node invalidation.
-- [ ] `ioredis` unlocks the primitives the rest of the plan needs: `INCRBY` (view buffers),
-      `GETDEL` (WS tickets), pipelines/Lua (atomic multi-key), sorted sets (feeds/trending),
-      pub/sub (adapter + L1 invalidation). One Redis abstraction across the app.
-- [ ] **Split the cache:**
-      - **Shared, immutable-ish:** post body + counts, user profile, ranked feed ids, trending —
-        keyed **without** viewer, invalidated by **tag** on any write that changes them.
-      - **Per-viewer overlay:** `hasLiked/hasBookmarked/…` via the cheap bulk `getPostsStatus`,
-        or a short TTL. Never bake shared counters into a per-viewer cache entry (the current
-        bug where a like leaves every other viewer stale).
-- [ ] **Invalidate by tag, in one round trip** on writes (like/reply/repost/edit/delete) instead
-      of several sequential `cacheManager.del` calls; drop the extra post re-fetch (OPT-14).
-- [ ] Cache feeds and trending (short TTL) and profiles (invalidate on profile/follow change).
+- [x] **Migrated the cache onto the single `ioredis` `RedisModule`.** `CacheService`
+      (`common/services/cache.service.ts`, previously the empty placeholder file) wraps
+      `RedisService` with `get`/`set`/`del`/`delMany`. `@nestjs/cache-manager` + Keyv +
+      `CacheableMemory` + `@keyv/redis` removed from `app.module.ts` and uninstalled entirely —
+      no more per-instance in-memory tier that other instances couldn't invalidate (OPT-15).
+- [x] **L1 decision: Redis-only**, documented in `CacheService`'s doc comment — nothing in this
+      app's access patterns needs an in-memory L1; add pub/sub invalidation later only if
+      profiling shows Redis round-trips are actually hot.
+- [x] **Multi-key invalidation via one pipelined round trip**: `RedisService.delMany` /
+      `CacheService.delMany`, used on post edit/delete instead of sequential
+      `cacheManager.del(...)` calls. (No generic tag-registry was built — nothing today needs
+      grouping beyond the 1-2 keys already invalidated per write; would be overengineering ahead
+      of a real access pattern.)
+- [x] **Fixed the stale invalidation keys** found in `engagement.service.ts`
+      (`post:${postId}:viewer:${userId}` never matched what `posts.service.ts` actually caches,
+      `post:${postId}`) — corrected to the real key. The `userposts:${username}:viewer:${userId}`
+      invalidation calls were dead code (no `.set()` anywhere ever wrote that key) — deleted.
+- [ ] Feed/trending caching beyond what Phase 5 already built, and profile-cache invalidation on
+      follow-count changes, are not part of this pass — no regression, just not newly added.
 
 ## 6. Serialization & query hygiene (OPT-9, OPT-13)
 
-- [ ] Profile `plainToInstance` on the hottest lists; select only needed columns; consider a
-      lighter mapper or cached class-transformer metadata where it measurably matters.
-- [ ] Ensure every hot read is covered by the composite indexes added in Phase 2 (OPT-11).
+- [ ] Not done this pass — `plainToInstance` profiling and column-selection tightening on hot
+      lists is deferred.
+- [ ] Composite index coverage from Phase 2 not re-audited in this pass.
 
 ## 7. Measurement (do this first and last)
 
-- [ ] Add lightweight timing on the hot endpoints (feed, post view, engagement, send message) and
-      a query-count assertion in tests for the fan-out path. Capture **before** numbers, then
-      prove the **after**. No optimization ships without a number behind it.
+- [x] `AuditTrailInterceptor` logs `Logger.debug` timing (method, path, status, durationMs) for
+      **every** request, mutating or not — covers feed/post-view GETs as well as mutations.
+- [ ] No before/after numbers captured yet, and no query-count assertion test was added for the
+      fan-out path — deferred; see Notes below.
 
 ## Acceptance criteria
 
