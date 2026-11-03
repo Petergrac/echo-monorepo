@@ -17,6 +17,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useUniversalInfiniteQuery } from "@/lib/hooks/useUniversalInfiniteQuery";
 import InfiniteScrollTrigger from "@/components/shared/infiniteScrollTrigger";
 import { useClickOutside } from "@/lib/hooks/useClickOutside";
+import { uploadMediaFile } from "@/lib/upload/uploadMedia";
 import FullscreenOverlay from "@/components/ui/fullscreen-overlay";
 import { toast } from "sonner";
 
@@ -69,21 +70,31 @@ export default function ReplyItem({
   });
   //* 3.Edit Mutation
   const editMutation = useMutation({
-    mutationFn: () => {
-      const payload: { content: string; media: File | null; parentReplyId: string | null } =
-        isPatching
-          ? { content: value, media, parentReplyId: reply.parentReplyId }
-          : { content: value, media, parentReplyId: reply.id };
-      const config = { headers: { "Content-Type": "multipart/form-data" } };
-      return isPatching
-        ? api.patch(`engagement/posts/${reply.postId}/${reply.id}`, payload, config)
-        : api.post(`engagement/posts/${reply.postId}/reply`, payload, config);
+    mutationFn: async () => {
+      //* Same direct-upload contract as posts: publicIds in JSON, never file bytes.
+      const mediaMeta = media
+        ? [{ publicId: (await uploadMediaFile("post", media)).publicId }]
+        : undefined;
+      if (isPatching) {
+        return api.patch(`engagement/posts/${reply.postId}/${reply.id}`, {
+          content: value,
+          media: mediaMeta,
+          parentReplyId: reply.parentReplyId,
+        });
+      }
+      return api.post(`engagement/posts/${reply.postId}/reply`, {
+        content: value,
+        media: mediaMeta,
+        parentReplyId: reply.id,
+      });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["replies"],
       });
       toast.success(isPatching ? "Update success" : "Reply successful");
+      setValue("");
+      setMedia(null);
       setReplyInput(false);
       setIsPatching(false);
     },

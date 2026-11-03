@@ -8,13 +8,14 @@ import PostCard from "@/components/post/feed/PostCard";
 import InfiniteScrollTrigger from "@/components/shared/infiniteScrollTrigger";
 import api from "@/lib/api/axios";
 import { useUniversalInfiniteQuery } from "@/lib/hooks/useUniversalInfiniteQuery";
+import { uploadMediaFile } from "@/lib/upload/uploadMedia";
 import { PostReply } from "@/types/reply";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 
 const PostDetailClient = ({ postId }: { postId: string }) => {
-  const [_, setReplyInput] = useState(false);
+  const [, setReplyInput] = useState(false);
   const [value, setValue] = useState("");
   const [media, setMedia] = useState<File | null>(null);
   const queryClient = useQueryClient();
@@ -41,21 +42,19 @@ const PostDetailClient = ({ postId }: { postId: string }) => {
     );
   //* Mutate main reply
   const replyMutation = useMutation({
-    mutationFn: () =>
-      api.post(
-        `engagement/posts/${postId}/reply`,
-        {
-          content: value,
-          media: media,
-        },
-        {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        }
-      ),
+    mutationFn: async () => {
+      //* Bytes go straight to Cloudinary; the API only accepts the verified publicId.
+      const mediaMeta = media
+        ? [{ publicId: (await uploadMediaFile("post", media)).publicId }]
+        : undefined;
+      return api.post(`engagement/posts/${postId}/reply`, {
+        content: value,
+        media: mediaMeta,
+      });
+    },
     onSuccess: () => {
       setValue("");
+      setMedia(null);
       toast.success("Comment successful");
       queryClient.invalidateQueries({
         queryKey: ["posts", postId],
