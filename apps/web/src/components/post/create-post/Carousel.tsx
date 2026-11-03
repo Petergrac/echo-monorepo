@@ -31,10 +31,6 @@ const FilePreview = ({
   getEditSpec,
 }: FilePreviewProps) => {
   const [api, setApi] = React.useState<CarouselApi>();
-  const [current, setCurrent] = React.useState(0);
-  const [count, setCount] = React.useState(0);
-  const [videoSrcs, setVideoSrcs] = React.useState<Record<string, string>>({});
-  const [imageSrcs, setImageSrcs] = React.useState<Record<string, string>>({});
 
   //* 1.Convert FileList to array
   const fileArray = React.useMemo(() => {
@@ -42,70 +38,69 @@ const FilePreview = ({
     return Array.from(files).slice(0, 5);
   }, [files]);
 
-  //* 2.Create object URLs when files change
-  React.useEffect(() => {
-    const newImageSrcs: Record<string, string> = {};
-    const newVideoSrcs: Record<string, string> = {};
+  //* 2.Create object URLs for the current files. They are fully derived from
+  //* `fileArray`, so build them during render and revoke the previous set in the
+  //* cleanup below once the render that used them has been replaced.
+  const { imageSrcs, videoSrcs } = React.useMemo(() => {
+    const images: Record<string, string> = {};
+    const videos: Record<string, string> = {};
 
     fileArray.forEach((file, index) => {
       const key = `${file.name}-${file.size}-${index}`;
       try {
         const url = URL.createObjectURL(file);
         if (file.type.startsWith("image/")) {
-          newImageSrcs[key] = url;
+          images[key] = url;
         } else if (file.type.startsWith("video/")) {
-          newVideoSrcs[key] = url;
+          videos[key] = url;
         }
       } catch (error) {
         console.error("Error creating object URL:", error);
       }
     });
 
-    setImageSrcs(newImageSrcs);
-    setVideoSrcs(newVideoSrcs);
-
-    //* 2.1 Cleanup function
-    return () => {
-      //* 2.1.1 Revoke all URLs on cleanup
-      Object.values(newImageSrcs).forEach((url) => URL.revokeObjectURL(url));
-      Object.values(newVideoSrcs).forEach((url) => URL.revokeObjectURL(url));
-    };
+    return { imageSrcs: images, videoSrcs: videos };
   }, [fileArray]);
 
+  //* 2.1 Revoke the URLs belonging to the previous file selection.
   React.useEffect(() => {
-    if (!api) return;
-    setCount(api.scrollSnapList().length);
-    setCurrent(api.selectedScrollSnap() + 1);
-    api.on("select", () => {
-      setCurrent(api.selectedScrollSnap() + 1);
-    });
-  }, [api]);
+    return () => {
+      Object.values(imageSrcs).forEach((url) => URL.revokeObjectURL(url));
+      Object.values(videoSrcs).forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [imageSrcs, videoSrcs]);
 
-  //* 3.Handle file removal
+  //* 2.2 Embla owns the scroll position — subscribe to it instead of mirroring it
+  //* into state from an effect.
+  const subscribeToApi = React.useCallback(
+    (onStoreChange: () => void) => {
+      if (!api) return () => {};
+      api.on("select", onStoreChange);
+      api.on("reInit", onStoreChange);
+      return () => {
+        api.off("select", onStoreChange);
+        api.off("reInit", onStoreChange);
+      };
+    },
+    [api]
+  );
+
+  const count = React.useSyncExternalStore(
+    subscribeToApi,
+    () => (api ? api.scrollSnapList().length : 0),
+    () => 0
+  );
+  const current = React.useSyncExternalStore(
+    subscribeToApi,
+    () => (api ? api.selectedScrollSnap() + 1 : 0),
+    () => 0
+  );
+
+  //* 3.Handle file removal — dropping the file from the list is enough: the new
+  //* fileArray rebuilds the URL map, and the cleanup above revokes the old one.
   const handleRemoveFile = (index: number) => {
     if (!files) return;
 
-    //* 3.1Revoke the URL for the removed file
-    const fileToRemove = fileArray[index];
-    const key = `${fileToRemove.name}-${fileToRemove.size}-${index}`;
-
-    if (fileToRemove.type.startsWith("image/") && imageSrcs[key]) {
-      URL.revokeObjectURL(imageSrcs[key]);
-      setImageSrcs((prev) => {
-        const newSrcs = { ...prev };
-        delete newSrcs[key];
-        return newSrcs;
-      });
-    } else if (fileToRemove.type.startsWith("video/") && videoSrcs[key]) {
-      URL.revokeObjectURL(videoSrcs[key]);
-      setVideoSrcs((prev) => {
-        const newSrcs = { ...prev };
-        delete newSrcs[key];
-        return newSrcs;
-      });
-    }
-
-    //* 4.Update files
     const dataTransfer = new DataTransfer();
     Array.from(files).forEach((file, i) => {
       if (i !== index) {

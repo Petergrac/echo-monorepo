@@ -63,11 +63,12 @@ Requirements: Node ≥ 20, pnpm, Docker.
 
 The backend listens on `:3000`, the web app on `:3001`, Mailhog's inbox UI is at `:8025`.
 
-### Full multi-instance stack
+### Full production-shaped stack
 
 `docker compose up --build` (the root `docker-compose.yml`) builds production images and runs
-two backend replicas behind an nginx load balancer at `:8080`, so cross-instance behavior
-(presence, socket broadcast, ticket auth) can actually be exercised instead of assumed.
+the backend behind nginx at `:8080`, with Postgres and Redis in the same stack. Socket.IO uses
+its native in-memory adapter; set `WS_DISTRIBUTED=true` only if you later add a second backend
+instance.
 
 ## Scripts
 

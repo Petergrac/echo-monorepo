@@ -18,8 +18,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    //* Fetch user on mount
-    fetchCurrentUser();
+    //* Fetch user on mount. Signed-out visitors are redirected to /login by the
+    //* axios interceptor, so the rejection is expected and already handled.
+    fetchCurrentUser().catch(() => {});
   }, [fetchCurrentUser]);
 
   useEffect(() => {

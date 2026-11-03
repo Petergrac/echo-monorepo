@@ -7,9 +7,11 @@ import { REDIS_PUB_CLIENT, REDIS_SUB_CLIENT } from './redis.constants';
 
 /**
  * Wires the Socket.IO Redis adapter using the RedisModule's dedicated pub/sub
- * pair, so broadcasts/rooms work across N backend instances
- * Applies to every gateway (chat + notifications) — there's nothing per-gateway
- * to configure beyond this.
+ * pair, so broadcasts/rooms work across N backend instances.
+ *
+ * Only installed when `WS_DISTRIBUTED=true` (see main.ts); a single-server
+ * deployment uses Socket.IO's in-memory adapter instead. Applies to every
+ * gateway (chat + notifications) — there's nothing per-gateway to configure.
  */
 export class RedisIoAdapter extends IoAdapter {
   private adapterConstructor!: ReturnType<typeof createAdapter>;

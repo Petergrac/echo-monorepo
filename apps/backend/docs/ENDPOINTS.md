@@ -379,8 +379,7 @@
 
 1. **JwtAuthGuard**: Verifies JWT token, extracts userId
 2. **AdminGuard**: Verifies user has admin role
-3. **ArcjetGuard**: Rate limiting and bot detection
-4. **ThrottlerGuard**: Global request throttling (6000ms window, 10 requests max)
+3. **ThrottlerGuard**: Global request throttling (6000ms window, 10 requests max)
 
 ### Rate Limiting
 

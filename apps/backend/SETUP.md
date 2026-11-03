@@ -51,6 +51,8 @@ DATABASE_URL="postgresql://username:password@localhost:5432/<database-name>?sche
 
 # Redis
 REDIS_URL="redis://localhost:6379"
+# Leave false on a single server; set true only for multi-instance deployments.
+WS_DISTRIBUTED=false
 
 # JWT Secrets
 JWT_SECRET="your-secret-key-here-min-32-characters"
@@ -69,12 +71,12 @@ CLOUDINARY_CLOUD_NAME=your-cloud-name
 CLOUDINARY_API_KEY=your-api-key
 CLOUDINARY_API_SECRET=your-api-secret
 
-# Arcjet (Security/Rate Limiting)
-ARCJET_ENV=development
-ARCJET_KEY=your-arcjet-key
-
-# Sentry
-SENTRY_DSN=your-sentry-dsn
+# Sentry (optional — leave empty to disable)
+SENTRY_DNS=your-sentry-dsn
+# Optional 0..1 sample rates for tracing/profiling
+# (defaults: 0.1 in production, 0 in development)
+# SENTRY_TRACES_SAMPLE_RATE=0.1
+# SENTRY_PROFILE_SESSION_SAMPLE_RATE=0.1
 ```
 
 ### 4. Database Setup

@@ -8,7 +8,7 @@ dist/
 out/
 build/
 *.tsbuildinfo
-
+db-urls
 # turborepo
 .turbo/
 

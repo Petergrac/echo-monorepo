@@ -15,7 +15,8 @@ import { PresenceService } from './presence.service';
  * client abstraction, not two — see CLAUDE.md §7.
  *
  * The pub/sub pair is kept separate from the general-purpose client because a
- * subscribed ioredis connection can't issue other commands.
+ * subscribed ioredis connection can't issue other commands. It is only used by
+ * the Socket.IO Redis adapter when `WS_DISTRIBUTED=true`.
  */
 @Global()
 @Module({

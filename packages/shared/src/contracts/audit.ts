@@ -96,7 +96,7 @@ export enum AuditResource {
 }
 
 export enum RiskEvent {
-  //! Arcjet-aligned risk signals
+  //! Risk signals recorded by guards and the audit trail
   ABUSE = 'ABUSE',
   ANOMALY = 'ANOMALY',
   BRUTE_FORCE = 'BRUTE_FORCE',

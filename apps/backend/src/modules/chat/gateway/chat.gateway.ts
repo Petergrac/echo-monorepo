@@ -419,7 +419,11 @@ export class ChatGateway
 
   //? ==================== UTILITY METHODS ====================
 
-  /** Cross-instance aware — uses the Redis adapter's fetchSockets rather than a local room map. */
+  /**
+   * Uses the adapter's fetchSockets() rather than a local room map. With the
+   * default in-memory adapter this returns local sockets (correct on a single
+   * server); with WS_DISTRIBUTED=true the Redis adapter returns all instances'.
+   */
   private async isUserInConversationRoom(
     userId: string,
     conversationId: string,

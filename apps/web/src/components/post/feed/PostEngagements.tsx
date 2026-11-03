@@ -1,6 +1,6 @@
 "use client";
 
-import { SetStateAction, useOptimistic, useTransition } from "react";
+import { SetStateAction, useState } from "react";
 import {
   MessageCircle,
   Repeat2,
@@ -9,6 +9,7 @@ import {
   Share,
   BarChart3,
   PenIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api/axios";
@@ -25,9 +26,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../../ui/dialog";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import {
+  isPostQuery,
+  patchCachedPost,
+  restoreCachedPosts,
+  type EngagementAction,
+} from "@/lib/optimistic/postEngagement";
 
 interface PostEngagementsProps {
   postId: string;
@@ -57,6 +63,33 @@ interface StatusState {
   hasReplied: boolean;
 }
 
+interface EngagementVariables {
+  action: EngagementAction;
+  /** The flag value being applied optimistically, i.e. what the post will be after this call. */
+  active: boolean;
+  content?: string | null;
+}
+
+interface ActionItem {
+  id: string;
+  icon: LucideIcon;
+  label: string;
+  color: string;
+  activeColor?: string;
+  count?: number;
+  showCount: boolean;
+  countLabel?: string;
+  onClick?: () => void;
+  active?: boolean;
+  action?: EngagementAction;
+}
+
+const ACTION_BY_TYPE = {
+  hasLiked: "like",
+  hasReposted: "repost",
+  hasBookmarked: "bookmark",
+} as const;
+
 export default function PostEngagement({
   postId,
   stats,
@@ -69,21 +102,21 @@ export default function PostEngagement({
     hasReplied: false,
   },
 }: PostEngagementsProps) {
-  const [counts, setCounts] = useState(stats);
   const [quoteOpen, setQuoteOpen] = useState(false);
-  const [isPending, startTransition] = useTransition();
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  //* Optimistic state for immediate UI updates
-  const [optimisticStatus, addOptimisticStatus] = useOptimistic(
-    initialStatus,
-    (state: StatusState, action: { type: ActionType; value: boolean }) => ({
-      ...state,
-      [action.type]: action.value,
-    })
-  );
-  const pathName = usePathname();
+  //* Both the icon state and the counts read straight from the cached post. The
+  //* mutation below patches that cache before the request goes out, so they change
+  //* together, immediately — no local mirror state to drift out of sync.
+  const status: StatusState = {
+    hasLiked: initialStatus.hasLiked,
+    hasReposted: initialStatus.hasReposted,
+    hasBookmarked: initialStatus.hasBookmarked,
+    hasReplied: initialStatus.hasReplied,
+  };
+  const counts = stats;
+
   const formatCount = (count: number): string => {
     if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`;
     if (count >= 1000) return `${(count / 1000).toFixed(1)}K`;
@@ -92,47 +125,47 @@ export default function PostEngagement({
 
   //* Generic mutation for all post actions
   const actionMutation = useMutation({
-    mutationFn: ({
-      action,
-      content,
-    }: {
-      action: "like" | "bookmark" | "repost";
-      content?: string | null;
-    }) => {
+    mutationFn: ({ action, content }: EngagementVariables) => {
       return api.post(`/engagement/posts/${postId}/${action}`, {
         ...(content && { content }),
       });
     },
+
+    //* Flip the flag and its counter in every cached copy of this post (feeds,
+    //* bookmarks, hashtag pages, search, the post detail view) before awaiting the
+    //* server, and keep the replaced data in case it fails.
+    onMutate: async ({ action, active }) => {
+      await queryClient.cancelQueries({ predicate: isPostQuery });
+      return patchCachedPost(queryClient, postId, action, active);
+    },
+
+    onError: (error, variables, snapshot) => {
+      if (snapshot) restoreCachedPosts(queryClient, snapshot);
+      toast.error(`Failed to ${variables.action} post. ${error.message}`);
+    },
+
     onSuccess: (_, variables) => {
-      //* Invalidate posts cache to refresh counts
-      queryClient.invalidateQueries({
-        queryKey: ["posts"],
-      });
-      if (pathName === "/bookmarks") {
-        queryClient.invalidateQueries({
-          queryKey: ["bookmarks"],
-        });
-      }
       const actionLabels = {
-        like: initialStatus.hasLiked ? "Post disliked" : "Post liked",
-        bookmark: initialStatus.hasBookmarked
-          ? "Post unbookmarked"
-          : "Post bookmarked",
-        repost: initialStatus.hasReposted ? "Repost Deleted" : "Post reposted",
+        like: variables.active ? "Post liked" : "Post disliked",
+        bookmark: variables.active ? "Post bookmarked" : "Post unbookmarked",
+        repost: variables.active ? "Post reposted" : "Repost deleted",
       };
       toast.success(actionLabels[variables.action]);
     },
-    onError: (error, variables) => {
-      const actionLabels = {
-        like: "like",
-        bookmark: "bookmark",
-        repost: "repost",
-      };
-      toast.error(
-        `Failed to ${actionLabels[variables.action]} post.${error.message}`
-      );
+
+    onSettled: (_, __, variables) => {
+      //* Reconcile with the server once the request has landed. Bookmark lists only
+      //* need it for bookmark changes — liking a post cannot add or remove one.
+      queryClient.invalidateQueries({ queryKey: ["posts"] });
+      queryClient.invalidateQueries({ queryKey: ["hashtags"] });
+      if (variables.action === "bookmark") {
+        queryClient.invalidateQueries({ queryKey: ["bookmarks"] });
+      }
     },
   });
+
+  const isPending = (action: EngagementAction) =>
+    actionMutation.isPending && actionMutation.variables?.action === action;
 
   const handleAction = (action: ActionType, content?: string | null) => {
     if (action === "hasReplied") {
@@ -140,38 +173,9 @@ export default function PostEngagement({
       return;
     }
 
-    const newValue = !optimisticStatus[action];
-
-    startTransition(() => {
-      addOptimisticStatus({ type: action, value: newValue });
-
-      //* Update counts optimistically
-      const countKeyMap = {
-        hasLiked: "likeCount",
-        hasReposted: "repostCount",
-        hasBookmarked: "bookmarkCount",
-      } as const;
-      const countKey = countKeyMap[action as keyof typeof countKeyMap];
-      if (countKey) {
-        setCounts((prev) => ({
-          ...prev,
-          [countKey]: newValue
-            ? (prev[countKey] ?? 0) + 1
-            : (prev[countKey] ?? 0) - 1,
-        }));
-      }
-    });
-
-    //* Call mutation
-    const actionMap = {
-      hasLiked: "like",
-      hasReposted: "repost",
-      hasBookmarked: "bookmark",
-    } as const;
-    const apiAction = actionMap[action as keyof typeof actionMap];
-
     actionMutation.mutate({
-      action: apiAction,
+      action: ACTION_BY_TYPE[action],
+      active: !status[action],
       content,
     });
   };
@@ -188,7 +192,7 @@ export default function PostEngagement({
     }
   };
 
-  const actionItems = [
+  const actionItems: ActionItem[] = [
     {
       id: "reply",
       icon: MessageCircle,
@@ -198,7 +202,7 @@ export default function PostEngagement({
       count: counts.replyCount,
       showCount: true,
       onClick: () => router.push(`/posts/${postId}`),
-      active: optimisticStatus.hasReplied,
+      active: status.hasReplied,
     },
     {
       id: "repost",
@@ -208,7 +212,8 @@ export default function PostEngagement({
       activeColor: "text-green-500 bg-green-500/10",
       count: counts.repostCount,
       showCount: true,
-      active: optimisticStatus.hasReposted,
+      active: status.hasReposted,
+      action: "repost",
     },
     {
       id: "like",
@@ -219,7 +224,8 @@ export default function PostEngagement({
       onClick: () => handleAction("hasLiked"),
       count: counts.likeCount,
       showCount: true,
-      active: optimisticStatus.hasLiked,
+      active: status.hasLiked,
+      action: "like",
     },
     {
       id: "bookmark",
@@ -229,7 +235,8 @@ export default function PostEngagement({
       activeColor: "text-yellow-500 bg-yellow-500/10",
       onClick: () => handleAction("hasBookmarked"),
       showCount: false,
-      active: optimisticStatus.hasBookmarked,
+      active: status.hasBookmarked,
+      action: "bookmark",
     },
     {
       id: "share",
@@ -253,17 +260,19 @@ export default function PostEngagement({
   return (
     <div className="flex items-center justify-between pt-3 px-5">
       {actionItems.map((item) => {
+        const pending = item.action ? isPending(item.action) : false;
+
         if (item.id === "repost") {
           return (
             <DropdownMenu key={item.id}>
               <DropdownMenuTrigger asChild>
                 <button
-                  disabled={isPending}
+                  disabled={pending}
                   className={`group flex items-center space-x-2 p-2 rounded-full transition-colors ${
                     item.activeColor && item.active
                       ? item.activeColor
                       : item.color
-                  } ${isPending ? "opacity-50 cursor-not-allowed" : ""}`}
+                  } ${pending ? "opacity-50 cursor-not-allowed" : ""}`}
                   title={item.label}
                 >
                   <item.icon
@@ -287,7 +296,7 @@ export default function PostEngagement({
               <DropdownMenuContent>
                 <DropdownMenuItem
                   onClick={() => handleAction("hasReposted")}
-                  disabled={isPending}
+                  disabled={pending}
                 >
                   <div className="flex gap-2">
                     <Repeat2 />
@@ -299,7 +308,7 @@ export default function PostEngagement({
                     if (!item.active) setQuoteOpen(true);
                   }}
                   className="flex gap-2 items-center"
-                  disabled={item.active || isPending}
+                  disabled={item.active || pending}
                 >
                   <PenIcon />
                   <p>Quote</p>
@@ -313,10 +322,10 @@ export default function PostEngagement({
           <button
             key={item.id}
             onClick={item.onClick}
-            disabled={isPending}
+            disabled={pending}
             className={`group flex items-center space-x-2 p-2 rounded-full transition-colors ${
-              item.active ? item.activeColor : item.color
-            } ${isPending ? "opacity-50 cursor-not-allowed" : ""}`}
+              item.active && item.activeColor ? item.activeColor : item.color
+            } ${pending ? "opacity-50 cursor-not-allowed" : ""}`}
             title={item.label}
           >
             <div className="relative">
@@ -372,7 +381,7 @@ export default function PostEngagement({
           <div className="flex justify-end gap-2 mt-4">
             <button
               onClick={() => setQuoteOpen(false)}
-              disabled={isPending}
+              disabled={isPending("repost")}
               className="text-sm text-gray-500 disabled:opacity-50"
             >
               Cancel
@@ -387,10 +396,10 @@ export default function PostEngagement({
                   toast.warning("Quote cannot be empty");
                 }
               }}
-              disabled={!quote?.trim() || isPending}
+              disabled={!quote?.trim() || isPending("repost")}
               className="px-4 py-1 rounded-full bg-green-500 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
             >
-              {isPending ? "Posting..." : "Quote"}
+              {isPending("repost") ? "Posting..." : "Quote"}
             </button>
           </div>
         </DialogContent>

@@ -118,7 +118,7 @@ src/
 │   ├── filters/
 │   │   └── custom-all-filter.filter.ts    # Global exception filter
 │   ├── guards/
-│   │   ├── arcjet.guard.ts            # Rate limiting
+│   │   ├── admin-permission.guard.ts  # Admin permission checks
 │   │   └── roles.guard.ts             # RBAC guard
 │   ├── mailer/
 │   │   ├── mail.service.ts            # Email service
@@ -335,7 +335,6 @@ AppModule (Root)
     TypeOrmModule.forRoot(), // Database connection
     CacheModule.registerAsync(), // Redis caching
     ThrottlerModule.forRoot(), // Rate limiting
-    ArcjetModule.forRoot(), // Security guards
     ScheduleModule.forRoot(), // Scheduled tasks
     AuthModule,
     UsersModule,
@@ -344,10 +343,6 @@ AppModule (Root)
     // ... other modules
   ],
   providers: [
-    {
-      provide: 'APP_GUARD',
-      useClass: CustomArcjetGuard,
-    },
     {
       provide: 'APP_GUARD',
       useClass: ThrottlerGuard,

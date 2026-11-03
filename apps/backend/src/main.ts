@@ -39,12 +39,16 @@ async function bootstrap() {
   });
 
   /**
-   * TODO==================  REDIS SOCKET.IO ADAPTER =============
-   * Lets Socket.IO broadcasts/rooms work across N backend instances.
+   * TODO==================  SOCKET.IO ADAPTER =============
+   * Single-server deployments use Socket.IO's built-in in-memory adapter.
+   * Only set WS_DISTRIBUTED=true when running more than one backend instance —
+   * broadcasts and rooms then need the Redis adapter to cross instance bounds.
    */
-  const redisIoAdapter = new RedisIoAdapter(app);
-  redisIoAdapter.connectToRedis();
-  app.useWebSocketAdapter(redisIoAdapter);
+  if (process.env.WS_DISTRIBUTED === 'true') {
+    const redisIoAdapter = new RedisIoAdapter(app);
+    redisIoAdapter.connectToRedis();
+    app.useWebSocketAdapter(redisIoAdapter);
+  }
 
   /**
    * TODO==================  PINO OPTIONS & MIDDLEWARE =============

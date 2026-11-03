@@ -27,7 +27,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const errorResponse = exception.getResponse();
 
-      //* 2.For Arcjet errors, they're already formatted by the guard - just add timestamp/path
+      //* 2.For structured HttpException responses (e.g. guards), just add timestamp/path
       if (typeof errorResponse === 'object' && errorResponse !== null) {
         return response.status(status).json({
           ...errorResponse,
@@ -47,8 +47,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     //* 4.Handle unknown errors — these are bugs, not client mistakes, so they must
     //*   be observable server-side even though the client only gets a generic 500.
     //*   Sentry capture lives here (not a separate SentryGlobalFilter — see git
-    //*   history) so only real bugs are reported, not expected 4xx (BOT/rate-limit)
-    //*   HttpExceptions above, and so there's exactly one global filter sending
+    //*   history) so only real bugs are reported, not expected 4xx (auth,
+    //*   rate-limit) HttpExceptions above, and so there's exactly one global filter sending
     //*   exactly one response per request.
     Sentry.captureException(exception);
     const stack = exception instanceof Error ? exception.stack : exception;

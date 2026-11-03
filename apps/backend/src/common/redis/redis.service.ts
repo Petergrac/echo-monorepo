@@ -7,7 +7,7 @@ import { REDIS_CLIENT } from './redis.constants';
  * (later phases) view-count buffers all go through this — the one Redis layer
  * mandated by CLAUDE.md §7. The socket.io adapter's dedicated pub/sub pair is
  * injected separately (REDIS_PUB_CLIENT/REDIS_SUB_CLIENT) since a subscribed
- * connection can't run other commands.
+ * connection can't run other commands; it is only wired when WS_DISTRIBUTED=true.
  */
 @Injectable()
 export class RedisService {

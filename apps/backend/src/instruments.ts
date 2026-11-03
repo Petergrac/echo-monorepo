@@ -1,30 +1,56 @@
 import * as Sentry from '@sentry/nestjs';
 import { nodeProfilingIntegration } from '@sentry/profiling-node';
 
-Sentry.init({
-  dsn: process.env.SENTRY_DNS,
-  integrations: [nodeProfilingIntegration()],
+const isProduction = process.env.NODE_ENV === 'production';
 
-  //* Send structured logs to Sentry
-  enableLogs: true,
+/**
+ * Read a 0..1 sample rate from the environment, falling back to `fallback`
+ * when unset or invalid.
+ */
+function sampleRate(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+
+  return Math.min(Math.max(parsed, 0), 1);
+}
+
+const dsn = process.env.SENTRY_DNS;
+
+//* Errors are always captured; tracing and profiling are sampled because they
+//* are the expensive part. Dev defaults to 0% — full sampling there only burns
+//* CPU (and Sentry quota) without telling us anything production won't.
+const tracesSampleRate = sampleRate(
+  'SENTRY_TRACES_SAMPLE_RATE',
+  isProduction ? 0.1 : 0,
+);
+const profileSessionSampleRate = sampleRate(
+  'SENTRY_PROFILE_SESSION_SAMPLE_RATE',
+  isProduction ? 0.1 : 0,
+);
+const profilingEnabled = profileSessionSampleRate > 0;
+
+Sentry.init({
+  dsn,
+  //* No DSN means no Sentry client; keep every capture call a cheap no-op.
+  enabled: Boolean(dsn),
+  environment: process.env.NODE_ENV ?? 'development',
+
+  integrations: profilingEnabled ? [nodeProfilingIntegration()] : [],
+
+  //* Structured logs share the same transport as errors/transactions.
+  enableLogs: process.env.SENTRY_ENABLE_LOGS !== 'false',
+
   //* Tracing
-  tracesSampleRate: 1.0, //  Capture 100% of the transactions
-  //* Set sampling rate for profiling - this is evaluated only once per SDK.init call
-  profileSessionSampleRate: 1.0,
-  //* Trace lifecycle automatically enables profiling during active traces
-  profileLifecycle: 'trace',
+  tracesSampleRate,
+
+  //* CPU profiling is tied to sampled traces so it can't run uninstrumented.
+  profileSessionSampleRate,
+  profileLifecycle: profilingEnabled ? 'trace' : undefined,
+
   //* Setting this option to true will send default PII data to Sentry.
-  //* For example, automatic IP address collection on events
+  //* For example, automatic IP address collection on events.
   sendDefaultPii: true,
 });
-
-//? Profiling happens automatically after setting it up with `Sentry.init()`.
-//? All spans (unless those discarded by sampling) will have profiling data attached to them.
-Sentry.startSpan(
-  {
-    name: 'My Span',
-  },
-  () => {
-    // The code executed here will be profiled
-  },
-);
