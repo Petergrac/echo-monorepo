@@ -16,6 +16,9 @@ const publicApiRoutes = [
   "/api/backend/auth/login",
   "/api/backend/auth/signup",
   "/api/backend/auth/refresh",
+  //* Logout must always reach the backend so it can clear both cookies, even
+  //* when the refresh token is already gone.
+  "/api/backend/auth/logout",
   "/api/backend/auth/request-password-reset",
   "/api/backend/auth/reset-password",
   "/api/backend/auth/verify-email",
@@ -68,11 +71,16 @@ export async function proxy(req: NextRequest) {
       (route) => pathname === route || pathname.startsWith(`${route}/`),
     );
 
-  //* 1. Public route: only bounce away from /login and /register, and only
-  //*    once we know the access token is actually still valid.
+  //* A live access token is a complete session for its remaining 15 minutes; the
+  //* refresh token only matters once it expires. Every redirect below reads this
+  //* one flag, because gating /feed on `refresh_token` while bouncing /login on
+  //* `access_token` lets a browser holding one but not the other ping-pong
+  //* between them forever (307 loop).
+  const hasSession = !!refreshToken || (!!accessToken && !isTokenExpired(accessToken));
+
+  //* 1. Public route: only bounce away from /login and /register.
   if (isPublicRoute) {
-    const hasValidAccessToken = !!accessToken && !isTokenExpired(accessToken);
-    if ((pathname === "/login" || pathname === "/register") && hasValidAccessToken) {
+    if ((pathname === "/login" || pathname === "/register") && hasSession) {
       return NextResponse.redirect(new URL("/feed", req.url));
     }
     return NextResponse.next();
@@ -81,15 +89,13 @@ export async function proxy(req: NextRequest) {
   //* 2. No landing page exists at "/" — send signed-in users to the feed,
   //*    everyone else to login.
   if (pathname === "/") {
-    return NextResponse.redirect(
-      new URL(refreshToken ? "/feed" : "/login", req.url),
-    );
+    return NextResponse.redirect(new URL(hasSession ? "/feed" : "/login", req.url));
   }
 
-  //* 3. Protected route, no refresh token at all => straight to login (or a
-  //*    bare 401 for an API call, so a fetch doesn't silently receive the
-  //*    login page's HTML as its "response").
-  if (!refreshToken) {
+  //* 3. Protected route, no session at all => straight to login (or a bare 401
+  //*    for an API call, so a fetch doesn't silently receive the login page's
+  //*    HTML as its "response").
+  if (!hasSession) {
     if (isApiRequest) {
       return new NextResponse(null, { status: 401 });
     }

@@ -24,6 +24,9 @@ coverage/
 openapi-spec.json
 next-env.d.ts
 
+# seed script cache (Unsplash search results + attribution manifest)
+apps/backend/scripts/.cache/
+
 # logs
 *.log
 logs/

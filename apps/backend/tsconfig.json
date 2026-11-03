@@ -14,6 +14,13 @@
     "strictBindCallApply": false,
     "noFallthroughCasesInSwitch": false
   },
-  "include": ["src/**/*", "src/common/mailer/templates/**/*", "test/**/*"],
+  // `scripts` is typechecked here but excluded from tsconfig.build.json (which
+  // includes only `src`), so seed tooling never ships in the Nest build.
+  "include": [
+    "src/**/*",
+    "src/common/mailer/templates/**/*",
+    "scripts/**/*",
+    "test/**/*"
+  ],
   "exclude": ["node_modules", "dist", "**/*.js"]
 }

@@ -13,23 +13,15 @@ import {
   User,
 } from "lucide-react";
 import { useAuthActions, useCurrentUser } from "@/stores/useStore";
-import api from "@/lib/api/axios";
-import { useRouter } from "next/navigation";
 import { useUnreadCount } from "@/lib/hooks/useNotifications";
 import { useWebSocketStore } from "@/stores/websocket-store";
+import { useLogout } from "@/lib/hooks/useLogout";
 
 const AppSideBar = () => {
-  const router = useRouter();
   const user = useCurrentUser();
   const { count } = useUnreadCount();
-  const { logout, refreshUser } = useAuthActions();
-  async function handleLogout() {
-    logout();
-    //* Logout from the server
-    await api.get("/auth/logout");
-    //* Redirect user to login page
-    router.replace("/login");
-  }
+  const { refreshUser } = useAuthActions();
+  const handleLogout = useLogout();
   const links = [
     {
       url: "/messages",

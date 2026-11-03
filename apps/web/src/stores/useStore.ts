@@ -129,8 +129,6 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout: async () => {
-        const { user } = get();
-        if (!user) return;
         //* Clear local state
         set({
           user: null,

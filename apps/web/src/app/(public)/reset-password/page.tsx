@@ -15,6 +15,17 @@ const inputClass =
 const toggleClass =
   "absolute inset-y-0 right-3 flex items-center text-xs font-medium text-neutral-400 hover:text-white";
 
+const Shell = ({ children }: { children: React.ReactNode }) => (
+  <div className="flex min-h-screen justify-center bg-black px-4 py-12">
+    <div className="my-auto w-full max-w-sm">
+      <span className="text-2xl font-semibold tracking-tight text-white">
+        Echo
+      </span>
+      {children}
+    </div>
+  </div>
+);
+
 const ResetPasswordForm = () => {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -78,15 +89,8 @@ const ResetPasswordForm = () => {
   };
 
   return (
-    <div className="flex min-h-screen justify-center bg-black px-4 py-12">
-      <div className="my-auto w-full max-w-sm">
-        <span className="text-2xl font-semibold tracking-tight text-white">
-          Echo
-        </span>
-
-        <h1 className="mt-10 text-xl font-semibold text-white">
-          New password
-        </h1>
+    <>
+      <h1 className="mt-10 text-xl font-semibold text-white">New password</h1>
 
         {success ? (
           <>
@@ -184,16 +188,17 @@ const ResetPasswordForm = () => {
               Back to sign in
             </Link>
           </form>
-        )}
-      </div>
-    </div>
+      )}
+    </>
   );
 };
 
 const ResetPasswordPage = () => (
-  <Suspense fallback={null}>
-    <ResetPasswordForm />
-  </Suspense>
+  <Shell>
+    <Suspense fallback={null}>
+      <ResetPasswordForm />
+    </Suspense>
+  </Shell>
 );
 
 export default ResetPasswordPage;

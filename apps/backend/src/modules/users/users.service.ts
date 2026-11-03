@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, Repository } from 'typeorm';
+import { ILike, Not, Repository } from 'typeorm';
 import { CloudinaryService } from '../../common/cloudinary/cloudinary.service';
 import { plainToInstance } from 'class-transformer';
 import { UserResponseDto } from '../auth/dto/user-response.dto';
@@ -265,13 +265,33 @@ export class UsersService {
     limit: number = 15,
     ip?: string,
     userAgent?: string,
+    search?: string,
   ) {
     {
       try {
+        //* Query params arrive as strings — coerce and clamp them so `skip`/`take`
+        //* always get numbers and a crafted `limit` can't pull the whole table.
+        const currentPage = Math.max(1, Number(page) || 1);
+        const pageSize = Math.min(Math.max(1, Number(limit) || 15), 50);
+        const term = search?.trim();
+
+        //* Three ILike branches are OR-ed by TypeORM. Ordering by username keeps
+        //* offset pagination stable across pages (the table had no ORDER BY, so
+        //* rows could repeat or vanish between requests).
+        const baseWhere = { id: Not(userId), isBanned: false };
+        const where = term
+          ? [
+              { ...baseWhere, username: ILike(`%${term}%`) },
+              { ...baseWhere, firstName: ILike(`%${term}%`) },
+              { ...baseWhere, lastName: ILike(`%${term}%`) },
+            ]
+          : baseWhere;
+
         const [users, totalUsers] = await this.userRepo.findAndCount({
-          where: { id: Not(userId), isBanned: false },
-          skip: (page - 1) * limit,
-          take: limit,
+          where,
+          order: { username: 'ASC' },
+          skip: (currentPage - 1) * pageSize,
+          take: pageSize,
           select: {
             id: true,
             username: true,
@@ -293,7 +313,11 @@ export class UsersService {
         });
         return {
           users: usersTransformed,
-          pagination: buildPageMeta({ page, limit, total: totalUsers }),
+          pagination: buildPageMeta({
+            page: currentPage,
+            limit: pageSize,
+            total: totalUsers,
+          }),
         };
       } catch (error) {
         this.logger.log(`Failed to get users :`, error.message);

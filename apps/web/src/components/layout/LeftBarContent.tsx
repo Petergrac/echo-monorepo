@@ -23,9 +23,9 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { useAuthStore, useCurrentUser } from "@/stores/useStore";
-import api from "@/lib/api/axios";
+import { useCurrentUser } from "@/stores/useStore";
 import { useState } from "react";
+import { useLogout } from "@/lib/hooks/useLogout";
 import TweetComposerDialog from "../post/create-post/TweetComposerDialog";
 import { useUnreadCount } from "@/lib/hooks/useNotifications";
 import { useWebSocketStore } from "@/stores/websocket-store";
@@ -36,7 +36,7 @@ const LeftBar = () => {
   const [, setShowDialog] = useState(false);
 
   const user = useCurrentUser();
-  const { logout } = useAuthStore();
+  const handleLogout = useLogout();
   const { count } = useUnreadCount();
   const { isConnected } = useWebSocketStore();
 
@@ -48,13 +48,6 @@ const LeftBar = () => {
     { href: "/bookmarks", icon: Bookmark, label: "Bookmarks" },
     { href: `/${user?.username || ""}`, icon: User2, label: "Profile" },
   ];
-  async function handleLogout() {
-    logout();
-    //* Logout from the server
-    await api.post("/auth/logout");
-    //* Redirect user to login page
-    router.replace("/login");
-  }
   return (
     <div className="max-w-[602px] h-screen flex flex-col justify-between sticky top-0 left-0 border-r border-border">
       <div className="flex flex-col pt-10 justify-between items-center md:items-start px-2 md:px-6 w-full">

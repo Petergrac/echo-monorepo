@@ -11,6 +11,13 @@ const nextConfig: NextConfig = {
         protocol: "https",
       },
       {
+        //* Seeded posts and avatars hotlink Unsplash's CDN (see
+        //* apps/backend/scripts/seed-database.ts). next/image refuses hosts
+        //* that are not listed here.
+        hostname: "images.unsplash.com",
+        protocol: "https",
+      },
+      {
         hostname: "res.cloudinary.com",
         protocol: "https",
       },

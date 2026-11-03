@@ -32,6 +32,9 @@ import { QueueModule } from './common/queue/queue.module';
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
         synchronize: true,
         namingStrategy: new SnakeNamingStrategy(),
+        ssl: {
+          rejectUnauthorized: false,
+        },
       }),
       inject: [ConfigService],
     }),

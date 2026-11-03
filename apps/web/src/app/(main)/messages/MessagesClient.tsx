@@ -14,39 +14,79 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useQuery } from "@tanstack/react-query";
+import { useUniversalInfiniteQuery } from "@/lib/hooks/useUniversalInfiniteQuery";
+import useDebounce from "@/lib/hooks/useDebounce";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { UserType } from "@/types/user-type";
 import { useChat } from "@/lib/hooks/useChat";
 import { useCreateConversation } from "@/lib/hooks/api/chat";
-import api from "@/lib/api/axios";
 import Link from "next/link";
 import { Conversation } from "@/types/chat";
 import BackBar from "@/components/post/post-detail/Back-Bar";
+
+const USER_PAGE_SIZE = 20;
+
+function UserRow({
+  user,
+  selected,
+  onSelect,
+}: {
+  user: UserType;
+  selected: boolean;
+  onSelect: (userId: string) => void;
+}) {
+  return (
+    <div
+      className={`flex items-center p-2 rounded-lg cursor-pointer hover:bg-accent ${
+        selected ? "bg-accent" : ""
+      }`}
+      onClick={() => onSelect(user.id)}
+    >
+      <Avatar className="h-8 w-8">
+        <AvatarImage src={user.avatar} />
+        <AvatarFallback>{user.username.charAt(0)}</AvatarFallback>
+      </Avatar>
+      <div className="ml-3">
+        <p className="font-medium">{user.username}</p>
+        <p className="text-sm text-muted-foreground">
+          {user.firstName} {user.lastName}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 function MessagesClient() {
   const { conversations, loadingConversations } = useChat();
   const [searchQuery, setSearchQuery] = useState("");
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
   const [conversationName, setConversationName] = useState("");
+  const [userSearch, setUserSearch] = useState("");
+  const [directUserId, setDirectUserId] = useState<string | null>(null);
+  const [groupUserIds, setGroupUserIds] = useState<string[]>([]);
+  const debouncedUserSearch = useDebounce(userSearch, 300);
 
   const { mutate: createConversation, isPending } = useCreateConversation();
 
-  //* Fetch users for creating new conversations
-  const { data: users } = useQuery({
-    queryKey: ["users"],
-    queryFn: async () => {
-      try {
-        const response = await api.get(
-          `/users/active/all-users?page=1&limit=100`,
-        );
-        return response.data;
-      } catch (error) {
-        throw error;
-      }
-    },
-  });
+  //* Server-side people search + pagination. The dialog used to fetch a single
+  //* page of 100 users, so anyone past that was unreachable and any filtering
+  //* could only ever see that first page.
+  const {
+    data: usersData,
+    isLoading: loadingUsers,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useUniversalInfiniteQuery<UserType>(
+    ["users", "all-users"],
+    "/users/active/all-users",
+    USER_PAGE_SIZE,
+    { enabled: isDialogOpen },
+    "offset",
+    { search: debouncedUserSearch.trim() },
+  );
+
+  const users = usersData?.pages.flatMap((page) => page.items) ?? [];
 
   const filteredConversations = conversations.filter((conv: Conversation) => {
     if (!searchQuery) return true;
@@ -61,45 +101,86 @@ function MessagesClient() {
     );
   });
 
+  const resetDialogState = () => {
+    setUserSearch("");
+    setDirectUserId(null);
+    setGroupUserIds([]);
+    setConversationName("");
+  };
+
   const handleCreateConversation = (type: "direct" | "group") => {
-    if (type === "direct" && selectedUsers.length === 1) {
+    if (type === "direct" && directUserId) {
       createConversation(
         {
           type: "direct",
-          participantIds: selectedUsers,
+          participantIds: [directUserId],
         },
         {
           onSuccess: () => {
             setIsDialogOpen(false);
-            setSelectedUsers([]);
+            resetDialogState();
           },
         },
       );
-    } else if (type === "group" && selectedUsers.length > 0) {
+    } else if (type === "group" && groupUserIds.length > 0) {
       createConversation(
         {
           type: "group",
-          participantIds: selectedUsers,
+          participantIds: groupUserIds,
           name: conversationName || undefined,
         },
         {
           onSuccess: () => {
             setIsDialogOpen(false);
-            setSelectedUsers([]);
-            setConversationName("");
+            resetDialogState();
           },
         },
       );
     }
   };
 
-  const toggleUserSelection = (userId: string) => {
-    setSelectedUsers((prev) =>
+  const toggleDirectUser = (userId: string) =>
+    setDirectUserId((prev) => (prev === userId ? null : userId));
+
+  const toggleGroupUser = (userId: string) =>
+    setGroupUserIds((prev) =>
       prev.includes(userId)
         ? prev.filter((id) => id !== userId)
         : [...prev, userId],
     );
-  };
+
+  const renderUserList = (
+    selectedIds: string[],
+    onSelect: (userId: string) => void,
+  ) => (
+    <>
+      {loadingUsers ? (
+        <p className="p-2 text-sm text-muted-foreground">Loading people…</p>
+      ) : users.length === 0 ? (
+        <p className="p-2 text-sm text-muted-foreground">No people found.</p>
+      ) : (
+        users.map((user) => (
+          <UserRow
+            key={user.id}
+            user={user}
+            selected={selectedIds.includes(user.id)}
+            onSelect={onSelect}
+          />
+        ))
+      )}
+      {hasNextPage && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="w-full"
+          onClick={() => fetchNextPage()}
+          disabled={isFetchingNextPage}
+        >
+          {isFetchingNextPage ? "Loading…" : "Load more"}
+        </Button>
+      )}
+    </>
+  );
 
   return (
     <div className="h-screen flex flex-col">
@@ -107,7 +188,13 @@ function MessagesClient() {
       <div className="border-b p-4 pt-19">
         <div className="flex items-center justify-between">
           <h1 className="text-2xl font-bold">Messages</h1>
-          <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+          <Dialog
+            open={isDialogOpen}
+            onOpenChange={(open) => {
+              setIsDialogOpen(open);
+              if (!open) resetDialogState();
+            }}
+          >
             <DialogTrigger asChild>
               <Button>
                 <MessageSquarePlus className="h-4 w-4 mr-2" />
@@ -118,6 +205,16 @@ function MessagesClient() {
               <DialogHeader>
                 <DialogTitle>Create New Chat</DialogTitle>
               </DialogHeader>
+
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search people..."
+                  className="pl-10"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                />
+              </div>
 
               <Tabs defaultValue="direct" className="w-full">
                 <TabsList className="grid w-full grid-cols-2">
@@ -132,35 +229,17 @@ function MessagesClient() {
                     </p>
                     <ScrollArea className="h-[300px]">
                       <div className="space-y-2">
-                        {users?.users?.map((user: UserType) => (
-                          <div
-                            key={user.id}
-                            className={`flex items-center p-2 rounded-lg cursor-pointer hover:bg-accent ${
-                              selectedUsers.includes(user.id) ? "bg-accent" : ""
-                            }`}
-                            onClick={() => toggleUserSelection(user.id)}
-                          >
-                            <Avatar className="h-8 w-8">
-                              <AvatarImage src={user.avatar} />
-                              <AvatarFallback>
-                                {user.username.charAt(0)}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div className="ml-3">
-                              <p className="font-medium">{user.username}</p>
-                              <p className="text-sm text-muted-foreground">
-                                {user.firstName} {user.lastName}
-                              </p>
-                            </div>
-                          </div>
-                        ))}
+                        {renderUserList(
+                          directUserId ? [directUserId] : [],
+                          toggleDirectUser,
+                        )}
                       </div>
                     </ScrollArea>
                   </div>
 
                   <Button
                     onClick={() => handleCreateConversation("direct")}
-                    disabled={selectedUsers.length !== 1 || isPending}
+                    disabled={!directUserId || isPending}
                     className="w-full"
                   >
                     Start Chat
@@ -176,38 +255,20 @@ function MessagesClient() {
                     />
                     <p className="text-sm text-muted-foreground">
                       Select users to add to the group
+                      {groupUserIds.length > 0
+                        ? ` (${groupUserIds.length} selected)`
+                        : ""}
                     </p>
                     <ScrollArea className="h-[250px]">
                       <div className="space-y-2">
-                        {users?.users?.map((user: UserType) => (
-                          <div
-                            key={user.id}
-                            className={`flex items-center p-2 rounded-lg cursor-pointer hover:bg-accent ${
-                              selectedUsers.includes(user.id) ? "bg-accent" : ""
-                            }`}
-                            onClick={() => toggleUserSelection(user.id)}
-                          >
-                            <Avatar className="h-8 w-8">
-                              <AvatarImage src={user.avatar} />
-                              <AvatarFallback>
-                                {user.username.charAt(0)}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div className="ml-3">
-                              <p className="font-medium">{user.username}</p>
-                              <p className="text-sm text-muted-foreground">
-                                {user.firstName} {user.lastName}
-                              </p>
-                            </div>
-                          </div>
-                        ))}
+                        {renderUserList(groupUserIds, toggleGroupUser)}
                       </div>
                     </ScrollArea>
                   </div>
 
                   <Button
                     onClick={() => handleCreateConversation("group")}
-                    disabled={selectedUsers.length === 0 || isPending}
+                    disabled={groupUserIds.length === 0 || isPending}
                     className="w-full"
                   >
                     Create Group

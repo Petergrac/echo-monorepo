@@ -329,12 +329,18 @@ export class AuthController {
       .refresh_token;
     if (refreshToken) {
       await this.tokenService.revokeRefreshToken(refreshToken);
-      //! Clear cookie
-      res.clearCookie('refresh_token', { httpOnly: true, sameSite: 'strict' });
-      res.clearCookie('access_token', { httpOnly: true, sameSite: 'none' });
-
-      return { success: true, message: 'Logged out successfully' };
     }
+
+    //* Clear both cookies even when there is no refresh token to revoke: a stale
+    //* access_token alone keeps the web proxy bouncing /login <-> /feed for its
+    //* remaining lifetime. Deletion matches on name + path only, so neither
+    //* `secure` nor `sameSite` is repeated here — copying `sameSite: 'none'`
+    //* without `secure` makes browsers reject the whole Set-Cookie (SameSite=None
+    //* requires Secure), which is what left the access token behind before.
+    res.clearCookie('refresh_token', { httpOnly: true, path: '/' });
+    res.clearCookie('access_token', { httpOnly: true, path: '/' });
+
+    return { success: true, message: 'Logged out successfully' };
   }
 
   /**
@@ -369,8 +375,9 @@ export class AuthController {
     try {
       const { userId } = req.user as { userId: string };
       await this.tokenService.revokeAllForUser(userId);
-      res.clearCookie('refresh_token', { httpOnly: true, sameSite: 'strict' });
-      res.clearCookie('access_token', { httpOnly: true, sameSite: 'none' });
+      //* Same clearing rules as `logout` — see the note there.
+      res.clearCookie('refresh_token', { httpOnly: true, path: '/' });
+      res.clearCookie('access_token', { httpOnly: true, path: '/' });
       return { success: true, message: 'Logged out on all logged in devices' };
     } catch (error) {
       console.log(error);

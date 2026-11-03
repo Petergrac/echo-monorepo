@@ -4,12 +4,13 @@ import api from "@/lib/api/axios";
 import { useCurrentUser } from "@/stores/useStore";
 import { UserType } from "@/types/user-type";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Calendar } from "lucide-react";
+import { Calendar, MessageCircle } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { startTransition, useOptimistic, useState } from "react";
 import ProfileEdit from "./ProfileEdit";
 import FullscreenOverlay from "@/components/ui/fullscreen-overlay";
+import { useCreateConversation } from "@/lib/hooks/api/chat";
 
 const ProfileMedia = ({ user }: { user: UserType }) => {
   const [showBio, setShowBio] = useState(false);
@@ -23,6 +24,10 @@ const ProfileMedia = ({ user }: { user: UserType }) => {
   });
   const queryClient = useQueryClient();
   const currentUser = useCurrentUser();
+  //* The backend returns the existing direct conversation when one already
+  //* exists, so repeated taps can't fork duplicate threads.
+  const { mutate: createConversation, isPending: isCreatingConversation } =
+    useCreateConversation();
 
   //* 1.Optimistically update the UI
   const [optimisticFollowing, updateFollow] = useOptimistic(
@@ -99,7 +104,7 @@ const ProfileMedia = ({ user }: { user: UserType }) => {
         height={120}
         alt=""
       />
-      <div className="w-full pr-5 flex justify-end">
+      <div className="w-full pr-5 flex justify-end gap-2">
         {isOwnProfile ? (
           <ProfileEdit
             user={user}
@@ -110,16 +115,31 @@ const ProfileMedia = ({ user }: { user: UserType }) => {
             }
           />
         ) : (
-          <button
-            onClick={handleFollow}
-            className={`${
-              !optimisticFollowing
-                ? "bg-white text-black"
-                : "ring ring-gray-400 text-white"
-            } p-2 my-3 text-sm font-bold rounded-full transition hover:opacity-90`}
-          >
-            {optimisticFollowing ? "Unfollow" : "Follow"}
-          </button>
+          <>
+            <button
+              onClick={() =>
+                createConversation({
+                  type: "direct",
+                  participantIds: [user.id],
+                })
+              }
+              disabled={isCreatingConversation}
+              className="p-2 my-3 text-sm font-bold rounded-full transition ring ring-gray-400 hover:bg-white/10 flex items-center gap-1.5 disabled:opacity-60"
+            >
+              <MessageCircle size={16} />
+              Message
+            </button>
+            <button
+              onClick={handleFollow}
+              className={`${
+                !optimisticFollowing
+                  ? "bg-white text-black"
+                  : "ring ring-gray-400 text-white"
+              } p-2 my-3 text-sm font-bold rounded-full transition hover:opacity-90`}
+            >
+              {optimisticFollowing ? "Unfollow" : "Follow"}
+            </button>
+          </>
         )}
       </div>
 

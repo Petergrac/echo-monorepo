@@ -51,7 +51,9 @@ export function useUniversalInfiniteQuery<T>(
         };
       }
 
-      const { data } = await api.get(`${endpoint}?page=${pageParam}&limit=${limit}`);
+      const { data } = await api.get(
+        `${endpoint}?page=${pageParam}&limit=${limit}${extraSuffix}`,
+      );
       const items = (Object.values(data).find(Array.isArray) as T[]) ?? [];
       return {
         mode: "offset",

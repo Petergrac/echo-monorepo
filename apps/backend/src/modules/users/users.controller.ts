@@ -232,6 +232,7 @@ export class UsersController {
     @Req() req: Request,
     @Query('page') page: number,
     @Query('limit') limit: number,
+    @Query('search') search?: string,
   ) {
     const userId = (req.user as { userId: string }).userId;
     const ip = req.ip;
@@ -242,6 +243,7 @@ export class UsersController {
       limit,
       ip,
       userAgent,
+      search,
     );
   }
 }
