@@ -11,7 +11,7 @@ import {
   BadRequestException,
   UseGuards,
 } from '@nestjs/common';
-import type { Request, Response } from 'express';
+import type { CookieOptions, Request, Response } from 'express';
 import {
   ApiTags,
   ApiOperation,
@@ -48,6 +48,31 @@ export class AuthController {
   ) {}
 
   /**
+   * * Flags for the auth token cookies.
+   *
+   * Production is HTTPS end to end (Vercel -> CloudFront), so `Secure` is fine
+   * and the access token can be `SameSite=None`. Local dev is served over plain
+   * HTTP: browsers discard `Secure` cookies on any http origin except
+   * `localhost` (which they treat as trustworthy), and reject `SameSite=None`
+   * outright without `Secure`. That is why signing in on the laptop worked but
+   * a phone hitting the LAN IP stayed stuck on /login — the tokens were handed
+   * out and then thrown away.
+   */
+  private authCookieOptions(
+    maxAge: number,
+    sameSite: 'none' | 'strict',
+  ): CookieOptions {
+    const isProduction = process.env.NODE_ENV === 'production';
+    return {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: isProduction ? sameSite : 'lax',
+      maxAge,
+      path: '/',
+    };
+  }
+
+  /**
    ** Sign up a new user
    */
   @ApiOperation({
@@ -82,22 +107,21 @@ export class AuthController {
 
     if (response) {
       //* Refresh token cookie
-      res.cookie('refresh_token', response.refreshToken, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'strict',
-        maxAge: response.refreshExpiresAt.getTime() - Date.now(),
-        path: '/',
-      });
+      res.cookie(
+        'refresh_token',
+        response.refreshToken,
+        this.authCookieOptions(
+          response.refreshExpiresAt.getTime() - Date.now(),
+          'strict',
+        ),
+      );
 
       //* Access token cookie
-      res.cookie('access_token', response.accessToken, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'none',
-        maxAge: 1000 * 60 * 15,
-        path: '/',
-      });
+      res.cookie(
+        'access_token',
+        response.accessToken,
+        this.authCookieOptions(1000 * 60 * 15, 'none'),
+      );
 
       return { message: 'Signup Complete', access_token: response.accessToken };
     }
@@ -166,20 +190,16 @@ export class AuthController {
 
     const { accessToken, refreshToken, refreshExpiresAt } =
       await this.authService.login(dto, ip, userAgent);
-    res.cookie('refresh_token', refreshToken, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'strict',
-      maxAge: refreshExpiresAt.getTime() - Date.now(),
-      path: '/',
-    });
-    res.cookie('access_token', accessToken, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      maxAge: 1000 * 60 * 15,
-      path: '/',
-    });
+    res.cookie(
+      'refresh_token',
+      refreshToken,
+      this.authCookieOptions(refreshExpiresAt.getTime() - Date.now(), 'strict'),
+    );
+    res.cookie(
+      'access_token',
+      accessToken,
+      this.authCookieOptions(1000 * 60 * 15, 'none'),
+    );
     return { message: 'Login Successfully', access_token: accessToken };
   }
 
@@ -282,21 +302,17 @@ export class AuthController {
       isModerator,
     );
 
-    res.cookie('refresh_token', newRefreshToken, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'strict',
-      maxAge: expiresAt.getTime() - Date.now(),
-      path: '/',
-    });
+    res.cookie(
+      'refresh_token',
+      newRefreshToken,
+      this.authCookieOptions(expiresAt.getTime() - Date.now(), 'strict'),
+    );
     //* Access token cookie
-    res.cookie('access_token', accessToken, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      maxAge: 1000 * 60 * 15,
-      path: '/',
-    });
+    res.cookie(
+      'access_token',
+      accessToken,
+      this.authCookieOptions(1000 * 60 * 15, 'none'),
+    );
     return {
       success: true,
       message: 'Token rotated',
