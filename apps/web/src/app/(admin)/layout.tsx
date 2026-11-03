@@ -7,6 +7,7 @@ import { AuthProvider } from "@/components/providers/AuthProvider";
 import { Toaster } from "@/components/ui/sonner";
 import QueryProvider from "@/components/providers/QueryProvider";
 import { NotificationPermission } from "@/components/websocket/WebsocketInitializer";
+import { getServerUser } from "@/lib/server/user";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -30,11 +31,13 @@ export const metadata: Metadata = {
  * is a full-width dashboard, not a feed page, so it gets its own chrome instead of squeezing
  * tables/charts into the social-feed shell.
  */
-export default function AdminRootLayout({
+export default async function AdminRootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const user = await getServerUser();
+
   return (
     <html lang="en" suppressHydrationWarning>
       <link rel="icon" href="/echoIcon.png" />
@@ -47,7 +50,7 @@ export default function AdminRootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <AuthProvider>
+          <AuthProvider initialUser={user}>
             <QueryProvider>
               <NotificationPermission />
               <main className="w-full min-h-screen">{children}</main>

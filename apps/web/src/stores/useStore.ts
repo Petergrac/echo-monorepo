@@ -1,8 +1,9 @@
+"use client";
+
 import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
 import api from "@/lib/api/axios";
 import { UserType } from "@/types/user-type";
-import { useMemo } from "react";
+import { createContext, useContext, useMemo } from "react";
 import { useWebSocketStore } from "./websocket-store";
 import { useChatStore } from "./chat-store";
 
@@ -14,6 +15,9 @@ interface AuthState {
 
   //* Auth state
   isAuthenticated: boolean;
+  /** True once the client store holds this session's user; before that, `useCurrentUser`
+   *  falls back to the server-provided user so SSR and hydration render the same tree. */
+  seeded: boolean;
   lastFetched: number | null;
 
   //* Actions
@@ -26,147 +30,149 @@ interface AuthState {
   getFullName: () => string;
 }
 
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set, get) => ({
-      //* Initial state
-      user: null,
-      isLoading: false,
+export const useAuthStore = create<AuthState>()((set, get) => ({
+  //* Initial state
+  user: null,
+  isLoading: false,
+  error: null,
+  isAuthenticated: false,
+  seeded: false,
+  lastFetched: null,
+
+  //* Actions
+  setUser: (user) => {
+    set({
+      user,
+      isAuthenticated: !!user,
+      seeded: true,
+      lastFetched: user ? Date.now() : null,
       error: null,
+    });
+  },
+
+  clearUser: () => {
+    set({
+      user: null,
       isAuthenticated: false,
+      seeded: true,
       lastFetched: null,
+      error: null,
+    });
+  },
 
-      //* Actions
-      setUser: (user) => {
-        set({
-          user,
-          isAuthenticated: !!user,
-          lastFetched: user ? Date.now() : null,
-          error: null,
-        });
-      },
+  updateUser: (updates) => {
+    const { user } = get();
+    if (user) {
+      set({
+        user: { ...user, ...updates },
+      });
+    }
+  },
 
-      clearUser: () => {
-        set({
-          user: null,
-          isAuthenticated: false,
-          lastFetched: null,
-          error: null,
-        });
-      },
+  fetchCurrentUser: async (force = false) => {
+    const state = get();
 
-      updateUser: (updates) => {
-        const { user } = get();
-        if (user) {
-          set({
-            user: { ...user, ...updates },
-          });
-        }
-      },
+    //* Cache for 5 minutes unless forced
+    const FIVE_MINUTES = 5 * 60 * 1000;
+    const now = Date.now();
+    if (
+      !force &&
+      state.user &&
+      state.lastFetched &&
+      now - state.lastFetched < FIVE_MINUTES
+    ) {
+      set({ seeded: true });
+      return state.user;
+    }
 
-      fetchCurrentUser: async (force = false) => {
-        const state = get();
+    set({ isLoading: true, error: null });
 
-        //* Cache for 5 minutes unless forced
-        const FIVE_MINUTES = 5 * 60 * 1000;
-        const now = Date.now();
-        if (
-          !force &&
-          state.user &&
-          state.lastFetched &&
-          now - state.lastFetched < FIVE_MINUTES
-        ) {
-          return state.user;
-        }
+    try {
+      const response = await api.get("/users/me");
+      const userData = response.data;
 
-        set({ isLoading: true, error: null });
+      const user: UserType = {
+        ...userData,
+        createdAt: new Date(userData.createdAt),
+      };
 
-        try {
-          const response = await api.get("/users/me");
-          const userData = response.data;
+      set({
+        user,
+        isAuthenticated: true,
+        seeded: true,
+        isLoading: false,
+        lastFetched: Date.now(),
+        error: null,
+      });
 
-          const user: UserType = {
-            ...userData,
-            createdAt: new Date(userData.createdAt),
-          };
+      return user;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } catch (error: any) {
+      console.error("Failed to fetch user:", error);
 
-          set({
-            user,
-            isAuthenticated: true,
-            isLoading: false,
-            lastFetched: Date.now(),
-            error: null,
-          });
+      let errorMessage = "Failed to load user profile";
 
-          return user;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        } catch (error: any) {
-          console.error("Failed to fetch user:", error);
+      if (error.response?.status === 401) {
+        errorMessage = "Session expired";
+        set({ user: null, isAuthenticated: false, seeded: true });
+      } else if (error.response?.status === 404) {
+        errorMessage = "User profile not found";
+      } else if (error.response?.data?.message) {
+        errorMessage = error.response.data.message;
+      }
 
-          let errorMessage = "Failed to load user profile";
+      set({
+        error: errorMessage,
+        isLoading: false,
+      });
 
-          if (error.response?.status === 401) {
-            errorMessage = "Session expired";
-            set({ user: null, isAuthenticated: false });
-          } else if (error.response?.status === 404) {
-            errorMessage = "User profile not found";
-          } else if (error.response?.data?.message) {
-            errorMessage = error.response.data.message;
-          }
+      throw error;
+    }
+  },
 
-          set({
-            error: errorMessage,
-            isLoading: false,
-          });
+  refreshUser: async () => {
+    //* Force refresh user data
+    await get().fetchCurrentUser(true);
+  },
 
-          throw error;
-        }
-      },
+  logout: async () => {
+    //* Clear local state
+    set({
+      user: null,
+      isAuthenticated: false,
+      seeded: true,
+      lastFetched: null,
+      error: null,
+    });
 
-      refreshUser: async () => {
-        //* Force refresh user data
-        await get().fetchCurrentUser(true);
-      },
+    //* Drop the key left behind by the old persisted store.
+    localStorage.removeItem("auth-storage");
+    sessionStorage.clear();
+    useWebSocketStore.getState().disconnectSocket();
+    useChatStore.getState().disconnectSocket();
 
-      logout: async () => {
-        //* Clear local state
-        set({
-          user: null,
-          isAuthenticated: false,
-          lastFetched: null,
-          error: null,
-        });
-        //* Clear persisted storage
-        localStorage.removeItem("auth-storage");
-        sessionStorage.clear();
-        useWebSocketStore.getState().disconnectSocket();
-        useChatStore.getState().disconnectSocket();
+    return;
+  },
 
-        return;
-      },
+  //* Helper methods
+  getFullName: () => {
+    const { user } = get();
+    if (!user) return "";
+    return `${user.firstName} ${user.lastName}`.trim();
+  },
+}));
 
-      //* Helper methods
-      getFullName: () => {
-        const { user } = get();
-        if (!user) return "";
-        return `${user.firstName} ${user.lastName}`.trim();
-      },
-    }),
-    {
-      name: "auth-storage",
-      storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({
-        user: state.user,
-        isAuthenticated: state.isAuthenticated,
-        lastFetched: state.lastFetched,
-      }),
-      version: 1,
-    },
-  ),
-);
+/** The server-resolved user, available before the client store is seeded. */
+export const AuthUserContext = createContext<UserType | null>(null);
 
 //* Custom hooks
-export const useCurrentUser = () => useAuthStore((state) => state.user);
+export const useCurrentUser = () => {
+  const user = useAuthStore((state) => state.user);
+  const seeded = useAuthStore((state) => state.seeded);
+  const initialUser = useContext(AuthUserContext);
+  //* Pre-seed the server value wins, so SSR and the hydration render agree.
+  return seeded ? user : initialUser;
+};
 export const useIsAuthenticated = () =>
   useAuthStore((state) => state.isAuthenticated);
 export const useAuthLoading = () => useAuthStore((state) => state.isLoading);

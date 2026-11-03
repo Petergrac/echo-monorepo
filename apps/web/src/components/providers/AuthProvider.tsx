@@ -1,16 +1,20 @@
 "use client";
 
 import { useEffect } from "react";
-import { useAuthStore } from "@/stores/useStore";
-import LeftBarSkeleton from "../layout/LeftBarSkeleton";
-import PostDetailLoader from "../post/post-detail/PostDetailLoader";
+import { AuthUserContext, useAuthStore } from "@/stores/useStore";
 import { useWebSocketStore } from "@/stores/websocket-store";
 import { useChatStore } from "@/stores/chat-store";
-import RightBarSkeleton from "../layout/RightBarSkeleton";
+import type { UserType } from "@/types/user-type";
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
+export function AuthProvider({
+  initialUser,
+  children,
+}: {
+  initialUser: UserType | null;
+  children: React.ReactNode;
+}) {
+  const setUser = useAuthStore((state) => state.setUser);
   const fetchCurrentUser = useAuthStore((state) => state.fetchCurrentUser);
-  const isLoading = useAuthStore((state) => state.isLoading);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const initializeSocket = useWebSocketStore((state) => state.initializeSocket);
   const initializeChatSocket = useChatStore(
@@ -18,10 +22,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    //* Fetch user on mount. Signed-out visitors are redirected to /login by the
-    //* axios interceptor, so the rejection is expected and already handled.
-    fetchCurrentUser().catch(() => {});
-  }, [fetchCurrentUser]);
+    //* The layout already resolved the session; this only mirrors it into the
+    //* client store. A null result means SSR missed, so retry once in the background.
+    if (initialUser) setUser(initialUser);
+    else fetchCurrentUser().catch(() => {});
+  }, [initialUser, setUser, fetchCurrentUser]);
 
   useEffect(() => {
     //* Sockets authenticate via a ticket minted from the httpOnly cookie — only
@@ -32,24 +37,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isAuthenticated, initializeSocket, initializeChatSocket]);
 
-  //* 1.Show loading state while checking auth
-  if (isLoading) {
-    return (
-      <div className="flex w-full justify-center mx-auto">
-        <div className="hidden md:block">
-          <LeftBarSkeleton />
-        </div>
-        <div className="flex flex-col w-150">
-          {[1, 2, 3, 4].map((i) => (
-            <PostDetailLoader key={i} />
-          ))}
-        </div>
-        <div className="hidden md:block">
-          <RightBarSkeleton />
-        </div>
-      </div>
-    );
-  }
-
-  return <>{children}</>;
+  return (
+    <AuthUserContext.Provider value={initialUser}>
+      {children}
+    </AuthUserContext.Provider>
+  );
 }

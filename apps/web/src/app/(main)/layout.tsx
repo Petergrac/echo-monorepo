@@ -11,6 +11,7 @@ import { AuthProvider } from "@/components/providers/AuthProvider";
 import { Toaster } from "@/components/ui/sonner";
 import QueryProvider from "@/components/providers/QueryProvider";
 import { NotificationPermission } from "@/components/websocket/WebsocketInitializer";
+import { getServerUser } from "@/lib/server/user";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -27,11 +28,15 @@ export const metadata: Metadata = {
   description: "Join million users and enjoy other people's posts and stories and share your own.",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  //* Resolved here so the shell paints the real user: no client auth gate, no
+  //* full-page skeleton swap after first paint.
+  const user = await getServerUser();
+
   return (
     <html lang="en" suppressHydrationWarning>
       <link rel="icon" href="/echoIcon.png" />
@@ -45,7 +50,7 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <AuthProvider>
+          <AuthProvider initialUser={user}>
             <QueryProvider>
               <NotificationPermission />
               <SidebarProvider>
