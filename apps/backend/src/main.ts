@@ -6,6 +6,8 @@ import pinoHttp from 'pino-http';
 import helmet from 'helmet';
 import { AllExceptionsFilter } from './common/filters/custom-all-filter.filter';
 import { ConsoleLogger, ValidationPipe, VersioningType } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { NextFunction, Request, Response } from 'express';
 import cookieParser from 'cookie-parser';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { writeFileSync } from 'fs';
@@ -16,7 +18,7 @@ import { getCorsOrigins } from './common/config/cors-origins';
 import { RedisIoAdapter } from './common/redis/redis-io.adapter';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: new ConsoleLogger({
       prefix: 'ECHO-APP',
     }),
@@ -32,11 +34,42 @@ async function bootstrap() {
    */
   app.use(helmet());
   app.use(cookieParser());
+  //* Behind CloudFront (and the Vercel rewrite proxy) the socket address is an
+  //* edge IP, so per-IP throttling and audit logs need the forwarded chain.
+  //* 0 keeps the raw socket address — the right default for local dev.
+  app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 0));
   app.enableCors({
     origin: getCorsOrigins(),
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
     credentials: true,
   });
+
+  /**
+   * TODO==================  ORIGIN VERIFY =============
+   * CloudFront adds `X-Origin-Verify` to every origin request (the value is
+   * generated in infra/main.tf). Rejecting anything else stops a stranger's
+   * CloudFront distribution from borrowing this origin — the security group
+   * only proves the caller is *some* CloudFront edge. Unset in local dev, so
+   * the check is skipped there.
+   *
+   * A Socket.IO handshake that never reaches Express middleware is still
+   * useless without a single-use ticket minted by this API, and minting is
+   * covered by this check.
+   */
+  const originVerifySecret = process.env.ORIGIN_VERIFY_SECRET;
+  if (originVerifySecret) {
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      //? The container healthcheck calls localhost directly and never sees CloudFront.
+      const allowed =
+        req.path === '/health' ||
+        req.get('x-origin-verify') === originVerifySecret;
+      if (allowed) {
+        next();
+        return;
+      }
+      res.status(403).json({ statusCode: 403, message: 'Forbidden' });
+    });
+  }
 
   /**
    * TODO==================  SOCKET.IO ADAPTER =============

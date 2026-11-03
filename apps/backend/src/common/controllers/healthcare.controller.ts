@@ -26,7 +26,10 @@ export class HealthController {
     return this.health
       .check([
         () => this.http.pingCheck('nestjs-docs', 'https://docs.nestjs.com'),
-        () => this.db.pingCheck('database'),
+        //* A cold connection from the EC2 to Prisma Postgres costs ~2 s (the
+        //* pool drops idle connections), so the 1 s default reported a healthy
+        //* database as down. 5 s still surfaces a real outage.
+        () => this.db.pingCheck('database', { timeout: 5000 }),
         () =>
           this.disk.checkStorage('storage', {
             path: '/',

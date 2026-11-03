@@ -1,0 +1,39 @@
+# Runs on the EC2 instance only: Redis + the backend container.
+# The Next.js app lives on Vercel and reaches this box through CloudFront.
+# deploy/aws/deploy.sh copies this file to /opt/echo/compose.yml.
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - echo_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    # `deploy.sh` passes the built ECR image reference in.
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE must be set}
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      # Redis is the container next door, not an external service.
+      REDIS_URL: redis://redis:6379
+      # Single instance: Socket.IO's in-memory adapter is enough.
+      WS_DISTRIBUTED: "false"
+    ports:
+      # The security group only allows CloudFront to reach this port.
+      - "3000:3000"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  echo_redis_data:
