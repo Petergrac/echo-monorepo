@@ -19,36 +19,40 @@ export interface NotificationDto {
   read: boolean;
 }
 
-export type NotificationDeliveryTiming = 'immediate' | 'digest' | 'off';
-
+/**
+ * * Every flag here is enforced somewhere. Email/push/delivery-timing toggles were
+ * removed on 2026-11-03: nothing sent notification email, nothing implemented web
+ * push, and no delivery path read a timing value — they were stored and rendered but
+ * could never change behaviour. `posts` was removed too (the "a followed author
+ * posted" fan-out is a SYSTEM notification and is gated by `system`).
+ */
 export interface NotificationPreferencesDto {
   id: string;
   userId: string;
+  /** In-app notifications, enforced in NotificationPreferenceService.checkTypePreference. */
   likes: boolean;
-  posts: boolean;
   replies: boolean;
   reposts: boolean;
   follows: boolean;
   mentions: boolean;
   system: boolean;
-  emailDigest: boolean;
-  emailSystem: boolean;
-  pushLikes: boolean;
-  pushReplies: boolean;
-  pushReposts: boolean;
-  pushFollows: boolean;
-  pushMentions: boolean;
-  pushSystem: boolean;
+  /** Client-side feedback, pushed to the socket on connect as `sound_settings`. */
   soundEnabled: boolean;
   vibrationEnabled: boolean;
-  deliveryTiming: NotificationDeliveryTiming;
+  /** Server-side fan-out filters (NotificationPreferenceService.filterAllowedRecipients). */
   mutedUsers: string[];
   mutedKeywords: string[];
 }
 
-/** Client -> server events on the notifications namespace. */
+/**
+ * Client -> server events on the notifications namespace.
+ *
+ * Read markers are deliberately absent: marking a notification read is an HTTP
+ * mutation (`PATCH /notifications/:id/read`). The server broadcasts the resulting
+ * `notification_marked_as_read` / `mark_all_as_read` events back to the recipient's
+ * room, so the socket only ever mirrors state — it never carries the command.
+ */
 export interface NotificationClientToServerEvents {
-  mark_notification_read: { notificationId: string };
   get_online_status: { userIds: string[] };
   ping: undefined;
 }

@@ -1,6 +1,12 @@
 import { IsBoolean, IsOptional, IsString, IsArray } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+/**
+ * * Only fields the system actually honours are accepted here. Email, push and
+ * delivery-timing preferences were removed on 2026-11-03 (no code path ever read
+ * them); sending one now fails the global `forbidNonWhitelisted` validation instead
+ * of being silently stored and ignored, which is what used to happen.
+ */
 export class UpdatePreferencesDto {
   @ApiPropertyOptional({
     description: 'Enable/disable like notifications',
@@ -43,116 +49,13 @@ export class UpdatePreferencesDto {
   mentions?: boolean;
 
   @ApiPropertyOptional({
-    description: 'Enable/disable system notifications',
+    description:
+      'Enable/disable system notifications (also gates the "a followed author posted" fan-out)',
     example: true,
   })
   @IsBoolean()
   @IsOptional()
   system?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable email notifications for likes',
-    example: false,
-  })
-  @IsBoolean()
-  @IsOptional()
-  emailLikes?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable email notifications for replies',
-    example: false,
-  })
-  @IsBoolean()
-  @IsOptional()
-  emailReplies?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable email notifications for reposts',
-    example: false,
-  })
-  @IsBoolean()
-  @IsOptional()
-  emailReposts?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable email notifications for follows',
-    example: false,
-  })
-  @IsBoolean()
-  @IsOptional()
-  emailFollows?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable email notifications for mentions',
-    example: false,
-  })
-  @IsBoolean()
-  @IsOptional()
-  emailMentions?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable email notifications for system messages',
-    example: true,
-  })
-  @IsBoolean()
-  @IsOptional()
-  emailSystem?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable email digest',
-    example: true,
-  })
-  @IsBoolean()
-  @IsOptional()
-  emailDigest?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable push notifications for likes',
-    example: true,
-  })
-  @IsBoolean()
-  @IsOptional()
-  pushLikes?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable push notifications for replies',
-    example: true,
-  })
-  @IsBoolean()
-  @IsOptional()
-  pushReplies?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable push notifications for reposts',
-    example: true,
-  })
-  @IsBoolean()
-  @IsOptional()
-  pushReposts?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable push notifications for follows',
-    example: true,
-  })
-  @IsBoolean()
-  @IsOptional()
-  pushFollows?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable push notifications for mentions',
-    example: true,
-  })
-  @IsBoolean()
-  @IsOptional()
-  pushMentions?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Enable/disable push notifications for system messages',
-    example: true,
-  })
-  @IsBoolean()
-  @IsOptional()
-  pushSystem?: boolean;
 
   @ApiPropertyOptional({
     description: 'Enable/disable notification sounds',
@@ -169,15 +72,6 @@ export class UpdatePreferencesDto {
   @IsBoolean()
   @IsOptional()
   vibrationEnabled?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Notification delivery timing',
-    enum: ['immediate', 'digest', 'scheduled'],
-    example: 'immediate',
-  })
-  @IsString()
-  @IsOptional()
-  deliveryTiming?: string;
 
   @ApiPropertyOptional({
     description: 'List of muted user IDs or usernames',

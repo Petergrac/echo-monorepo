@@ -9,16 +9,8 @@ import {
 } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Volume2, Vibrate, Clock } from "lucide-react";
+import { Volume2, Vibrate } from "lucide-react";
 import { NotPrefDto } from "@/types/notification";
-import type { NotificationDeliveryTiming } from "@echo/shared";
 
 interface UXPreferencesProps {
   preferences: NotPrefDto;
@@ -71,45 +63,7 @@ export default function UXPreferences({
             onCheckedChange={(checked) => onUpdate("vibrationEnabled", checked)}
           />
         </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center gap-3">
-            <Clock className="h-5 w-5" />
-            <Label htmlFor="delivery-timing">Delivery Timing</Label>
-          </div>
-          <Select
-            value={preferences.deliveryTiming}
-            onValueChange={(value: NotificationDeliveryTiming) => {
-              onUpdate("deliveryTiming", value);
-            }}
-          >
-            <SelectTrigger id="delivery-timing">
-              <SelectValue placeholder="Select timing" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="immediate">Immediate</SelectItem>
-              <SelectItem value="digest">Digest</SelectItem>
-              <SelectItem value="off">Off</SelectItem>
-            </SelectContent>
-          </Select>
-          <p className="text-sm text-muted-foreground">
-            {getDeliveryTimingDescription(preferences.deliveryTiming)}
-          </p>
-        </div>
       </CardContent>
     </Card>
   );
-}
-
-function getDeliveryTimingDescription(timing: NotificationDeliveryTiming): string {
-  switch (timing) {
-    case "immediate":
-      return "Receive notifications immediately";
-    case "digest":
-      return "Receive a periodic digest of notifications";
-    case "off":
-      return "No notifications will be delivered";
-    default:
-      return "";
-  }
 }

@@ -1,7 +1,6 @@
 import { Entity, Column, OneToOne, JoinColumn } from 'typeorm';
 import { CoreEntity } from '../../../common/entities/common.entity';
 import { User } from '../../auth/entities/user.entity';
-import type { NotificationDeliveryTiming } from '@echo/shared';
 
 @Entity()
 export class NotificationPreferences extends CoreEntity {
@@ -14,12 +13,11 @@ export class NotificationPreferences extends CoreEntity {
   @Column()
   userId: string;
 
-  //* 1.In-app notifications
+  //* 1.In-app notifications — each one is read by checkTypePreference() when a
+  //*   notification is created (MESSAGE has no flag: it always lands in the bell,
+  //*   and chat has its own sound/toast handling).
   @Column({ default: true })
   likes: boolean;
-
-  @Column({ default: true })
-  posts: boolean;
 
   @Column({ default: true })
   replies: boolean;
@@ -36,57 +34,16 @@ export class NotificationPreferences extends CoreEntity {
   @Column({ default: true })
   system: boolean;
 
-  //* 2.Email notifications
-  @Column({ default: false })
-  emailLikes: boolean;
-
-  @Column({ default: false })
-  emailReplies: boolean;
-
-  @Column({ default: false })
-  emailReposts: boolean;
-
-  @Column({ default: false })
-  emailFollows: boolean;
-
-  @Column({ default: false })
-  emailMentions: boolean;
-
-  @Column({ default: true })
-  emailSystem: boolean;
-
-  @Column({ default: true })
-  emailDigest: boolean;
-
-  //* 3.Push notifications
-  @Column({ default: true })
-  pushLikes: boolean;
-
-  @Column({ default: true })
-  pushReplies: boolean;
-
-  @Column({ default: true })
-  pushReposts: boolean;
-
-  @Column({ default: true })
-  pushFollows: boolean;
-
-  @Column({ default: true })
-  pushMentions: boolean;
-
-  @Column({ default: true })
-  pushSystem: boolean;
-
-  //* 4.Additional preferences
+  //* 2.Client feedback — pushed to the socket on connect (`sound_settings`) and
+  //*   applied by the browser; never read server-side.
   @Column({ default: true })
   soundEnabled: boolean;
 
   @Column({ default: true })
   vibrationEnabled: boolean;
 
-  @Column({ default: 'immediate' })
-  deliveryTiming: NotificationDeliveryTiming;
-
+  //* 3.Muting — enforced in filterAllowedRecipients/isNotificationAllowed at
+  //*   notification-creation time; `mutedUsers` also dims those authors' posts.
   @Column({ type: 'jsonb', default: () => "'[]'" })
   mutedUsers: string[]; //* Array of user IDs
 

@@ -86,17 +86,23 @@ export class NotificationPreferenceService {
         }
         updateDto.mutedUsers = mutedUserIds.map((u) => u.id);
       }
-      Object.assign(preferences, updateDto);
-      //* 4.Save updated preferences
-      const savedPreferences = await this.prefRepo.save(preferences);
-      await this.cacheService.del(`user-preferences-${userId}`);
-      return plainToInstance(
-        NotificationPreferencesResponseDto,
-        savedPreferences,
-        {
-          excludeExtraneousValues: true,
-        },
+      //*    Only the fields the caller sent. `updateDto` is a class instance
+      //*   whose untouched properties exist as `undefined`, so assigning it
+      //*   wholesale blanked every other column on the in-memory entity (the
+      //*   UPDATE itself skipped them, so the database was fine) and the PATCH
+      //*   response came back with just the submitted fields.
+      Object.assign(
+        preferences,
+        Object.fromEntries(
+          Object.entries(updateDto).filter(([, value]) => value !== undefined),
+        ),
       );
+      //* 4.Save updated preferences
+      await this.prefRepo.save(preferences);
+      await this.cacheService.del(`user-preferences-${userId}`);
+      return plainToInstance(NotificationPreferencesResponseDto, preferences, {
+        excludeExtraneousValues: true,
+      });
     } catch (error) {
       this.logger.error(`Error updating preferences: ${error.message}`);
       throw error;
@@ -344,25 +350,10 @@ export class NotificationPreferenceService {
         follows: true,
         mentions: true,
         system: true,
-        //* 2.Email notifications disabled by default (except system and digest)
-        emailLikes: false,
-        emailReplies: false,
-        emailReposts: false,
-        emailFollows: false,
-        emailMentions: false,
-        emailSystem: true,
-        emailDigest: true,
-        //* 3.Push notifications enabled by default
-        pushLikes: true,
-        pushReplies: true,
-        pushReposts: true,
-        pushFollows: true,
-        pushMentions: true,
-        pushSystem: true,
-        //* 4.Additional preferences
+        //* 2.Client feedback enabled by default
         soundEnabled: true,
         vibrationEnabled: true,
-        deliveryTiming: 'immediate',
+        //* 3.Nothing muted by default
         mutedUsers: [],
         mutedKeywords: [],
       });

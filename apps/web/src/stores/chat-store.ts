@@ -18,7 +18,10 @@ import { toast } from "sonner";
 import { ChatMessage, ChatType, Conversation } from "@/types/chat";
 import type { MessageType } from "@echo/shared";
 import { mapMessage } from "@/lib/mapper";
-import { soundManager } from "@/lib/sound";
+import {
+  MESSAGE_SOUND,
+  playNotificationFeedback,
+} from "@/lib/notifications/feedback";
 import { useWebSocketStore } from "./websocket-store";
 import { useAuthStore } from "./useStore";
 import {
@@ -243,12 +246,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       //* Show notification if not in active conversation
       if (get().activeConversation?.id !== conversationId) {
         const { soundEnabled, vibrationEnabled } = useWebSocketStore.getState();
-        if (soundEnabled) {
-          soundManager.play("./bubble-up.wav", 1);
-        }
-        if (vibrationEnabled) {
-          navigator.vibrate(200);
-        }
+        playNotificationFeedback(
+          MESSAGE_SOUND,
+          soundEnabled,
+          vibrationEnabled,
+        );
         toast.info("New message", {
           description: `${
             chatMessage.sender.username
@@ -273,6 +275,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
               state.conversations[index].unreadCount = data.unreadCount;
             }
           }),
+        );
+        //* This is the event for a message in a conversation the user is NOT
+        //* currently viewing — i.e. the one that arrives while they are on
+        //* /feed, /explore, anywhere. It used to toast silently: sound and
+        //* vibration lived only in `new_message`, which requires the socket to
+        //* already be in that conversation's room. `new_notification` (the bell
+        //* event) skips audio for MESSAGE to avoid a double sound, so this is
+        //* the only place feedback can come from here.
+        const { soundEnabled, vibrationEnabled } = useWebSocketStore.getState();
+        playNotificationFeedback(
+          MESSAGE_SOUND,
+          soundEnabled,
+          vibrationEnabled,
         );
         toast.info("New message", {
           description: `${data.message.sender.username}: ${data.message.content.substring(0, 50)}...`,

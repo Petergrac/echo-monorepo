@@ -1,34 +1,45 @@
 import { create } from "zustand";
-import { produce } from "immer";
 import { Socket } from "socket.io-client";
 import type { Notification } from "@/types/notification";
 import { initializeSocket, disconnectSocket } from "@/lib/websocket/socket";
 import { toast } from "sonner";
 import React from "react";
-import { soundManager } from "@/lib/sound";
+import {
+  NOTIFICATION_SOUND,
+  playNotificationFeedback,
+} from "@/lib/notifications/feedback";
+import {
+  addNotificationToCache,
+  clearNotificationsCache,
+  markAllNotificationsReadInCache,
+  markNotificationReadInCache,
+  setUnreadCountInCache,
+} from "@/lib/notifications/cache";
+
+/**
+ * * The socket store owns the connection and the toast/sound side effects — not
+ * notification data.
+ *
+ * The list and the unread badge live in the React Query cache only (see
+ * `lib/notifications/cache.ts`). Keeping a second copy here meant the badge could
+ * disagree with the list, and a mark-read could be "undone" by the next fetch. The
+ * handlers below write into the cache; nothing reads notification state from here.
+ */
 export interface WebSocketState {
   //* 1.State
   socket: Socket | null;
   isConnected: boolean;
   onlineUsers: Map<string, boolean>;
-  notifications: Notification[];
-  unreadCount: number;
   soundEnabled: boolean;
   vibrationEnabled: boolean;
 
   //* Actions
   initializeSocket: () => void;
   disconnectSocket: () => void;
-  markAsRead: (notificationId: string) => void;
-  markAllAsRead: () => void;
   getOnlineStatus: (userIds: string[]) => void;
   getMutedUsers: () => Promise<unknown>;
   resetPreferences: () => Promise<unknown>;
   checkPermission: (type: string) => Promise<boolean>;
-  removeNotification: (notificationId: string) => void;
-  clearNotifications: () => void;
-  addNotification: (notification: Notification) => void;
-  setUnreadCount: (count: number) => void;
   setSoundSettings: (soundEnabled: boolean, vibrationEnabled: boolean) => void;
 }
 
@@ -37,8 +48,6 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
   socket: null,
   isConnected: false,
   onlineUsers: new Map(),
-  notifications: [],
-  unreadCount: 0,
   soundEnabled: true,
   vibrationEnabled: true,
 
@@ -76,25 +85,28 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
       },
     );
     socket.on("new_notification", (notification: Notification) => {
-      set(
-        produce((state: WebSocketState) => {
-          //* Add to top of list
-          state.notifications.unshift(notification);
-          if (!notification.read) {
-            state.unreadCount += 1;
-          }
-        }),
-      );
+      //* A payload without id/actor cannot be rendered, inserted or keyed — the
+      //* fan-out used to emit exactly that. Drop it rather than poison the cache;
+      //* the next list fetch is the source of truth.
+      if (!notification?.id || !notification?.actor) return;
+
+      //* Insert into the cached list. The badge is NOT touched here: the server
+      //* always follows `new_notification` with an authoritative `unread_count`.
+      addNotificationToCache(notification);
 
       //* Chat already shows its own toast/sound for a new message
       //* (message_notification, in chat-store.ts) — bell notifications for
       //* MESSAGE only update the badge/list here, not a second toast.
       if (notification.type === "MESSAGE") return;
 
-      const soundEnabled = get().soundEnabled;
-      if (soundEnabled) {
-        soundManager.play("./notification-sound.wav", 1);
-      }
+      //* Sound + vibration are preferences the server pushed on connect
+      //* (`sound_settings`); `playNotificationFeedback` honours both.
+      const { soundEnabled, vibrationEnabled } = get();
+      playNotificationFeedback(
+        NOTIFICATION_SOUND,
+        soundEnabled,
+        vibrationEnabled,
+      );
       const notificationTitle = getNotificationTitle(notification);
       toast.success(notificationTitle, {
         description: getNotificationBody(notification),
@@ -120,39 +132,20 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
       }
     });
 
-    //* Your backend sends unread_count
+    //* Authoritative unread badge, pushed on connect and after every write.
     socket.on("unread_count", (data: { count: number }) => {
-      set({ unreadCount: data.count });
+      if (typeof data?.count === "number") setUnreadCountInCache(data.count);
     });
 
-    //* When user marks as read via WebSocket
+    //* Mirrors of read markers another tab/device made over HTTP. Both handlers are
+    //* idempotent — the producing tab already applied them optimistically.
     socket.on("notification_marked_as_read", (notification: Notification) => {
-      set(
-        produce((state: WebSocketState) => {
-          const index = state.notifications.findIndex(
-            (n) => n.id === notification.id,
-          );
-          if (index !== -1) {
-            state.notifications[index] = notification;
-          }
-          //* Update unread count if this was unread
-          if (!notification.read) {
-            state.unreadCount = Math.max(0, state.unreadCount - 1);
-          }
-        }),
-      );
+      if (notification?.id) markNotificationReadInCache(notification.id);
     });
 
     socket.on("mark_all_as_read", () => {
-      set(
-        produce((state: WebSocketState) => {
-          state.notifications = state.notifications.map((n) => ({
-            ...n,
-            read: true,
-          }));
-          state.unreadCount = 0;
-        }),
-      );
+      markAllNotificationsReadInCache();
+      setUnreadCountInCache(0);
     });
 
     socket.on(
@@ -166,7 +159,8 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
       },
     );
     socket.on("clear_notifications", () => {
-      set({ notifications: [] });
+      clearNotificationsCache();
+      setUnreadCountInCache(0);
     });
 
     set({ socket });
@@ -177,20 +171,6 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
     if (socket) {
       disconnectSocket();
       set({ socket: null, isConnected: false });
-    }
-  },
-
-  markAsRead: (notificationId: string) => {
-    const { socket } = get();
-    if (socket?.connected) {
-      socket.emit("mark_notification_read", { notificationId });
-    }
-  },
-
-  markAllAsRead: () => {
-    const { socket } = get();
-    if (socket?.connected) {
-      socket.emit("mark_all_as_read");
     }
   },
 
@@ -261,53 +241,6 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
     });
   },
 
-  clearNotifications: () => {
-    set({ notifications: [], unreadCount: 0 });
-  },
-
-  removeNotification: (notificationId: string) => {
-    set(
-      produce((state: WebSocketState) => {
-        const notification = state.notifications.find(
-          (n) => n.id === notificationId,
-        );
-        state.notifications = state.notifications.filter(
-          (n) => n.id !== notificationId,
-        );
-        if (notification && !notification.read) {
-          state.unreadCount = Math.max(0, state.unreadCount - 1);
-        }
-      }),
-    );
-  },
-  addNotification: (notification: Notification) => {
-    set(
-      produce((state: WebSocketState) => {
-        const exists = state.notifications.find(
-          (n) => n.id === notification.id,
-        );
-        if (!exists) {
-          state.notifications.unshift(notification);
-          if (!notification.read) {
-            state.unreadCount += 1;
-          }
-        }
-      }),
-    );
-  },
-
-  setUnreadCount: (count: number) => {
-    const current = get().unreadCount;
-    if (current !== count) {
-      set({ unreadCount: count });
-    }
-  },
-  syncUnreadCountFromRest: (count: number) => {
-    const current = get().unreadCount;
-    if (current === undefined) {
-      set({ unreadCount: count });
-    }
-  },
 }));
 
 //* Helper functions to generate notification text

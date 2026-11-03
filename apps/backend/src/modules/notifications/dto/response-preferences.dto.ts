@@ -11,14 +11,10 @@ export class NotificationPreferencesResponseDto implements NotificationPreferenc
   @Expose()
   userId: string;
 
-  //* Core notification preferences (in-app)
+  //* In-app preferences — enforced at notification-creation time
   @ApiProperty({ description: 'Receive like notifications' })
   @Expose()
   likes: boolean;
-
-  @ApiProperty({ description: 'Receive post notifications' })
-  @Expose()
-  posts: boolean;
 
   @ApiProperty({ description: 'Receive reply notifications' })
   @Expose()
@@ -40,41 +36,7 @@ export class NotificationPreferencesResponseDto implements NotificationPreferenc
   @Expose()
   system: boolean;
 
-  //* Email preferences
-  @ApiProperty({ description: 'Receive email digest' })
-  @Expose()
-  emailDigest: boolean;
-
-  @ApiProperty({ description: 'Email for system notifications' })
-  @Expose()
-  emailSystem: boolean;
-
-  //* Push notification preferences
-  @ApiProperty({ description: 'Push notifications enabled' })
-  @Expose()
-  pushLikes: boolean;
-
-  @ApiProperty({ description: 'Push notifications for replies' })
-  @Expose()
-  pushReplies: boolean;
-
-  @ApiProperty({ description: 'Push notifications for reposts' })
-  @Expose()
-  pushReposts: boolean;
-
-  @ApiProperty({ description: 'Push notifications for follows' })
-  @Expose()
-  pushFollows: boolean;
-
-  @ApiProperty({ description: 'Push notifications for mentions' })
-  @Expose()
-  pushMentions: boolean;
-
-  @ApiProperty({ description: 'Push notifications for system' })
-  @Expose()
-  pushSystem: boolean;
-
-  //* UX Preferences
+  //* Client feedback preferences
   @ApiProperty({ description: 'Enable notification sounds' })
   @Expose()
   soundEnabled: boolean;
@@ -82,13 +44,6 @@ export class NotificationPreferencesResponseDto implements NotificationPreferenc
   @ApiProperty({ description: 'Enable vibration' })
   @Expose()
   vibrationEnabled: boolean;
-
-  @ApiProperty({
-    description: 'Delivery timing',
-    enum: ['immediate', 'digest', 'off'],
-  })
-  @Expose()
-  deliveryTiming: 'immediate' | 'digest' | 'off';
 
   //* Muting preferences
   @ApiProperty({ description: 'List of muted user IDs' })

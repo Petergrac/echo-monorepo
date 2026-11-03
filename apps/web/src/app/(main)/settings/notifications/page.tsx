@@ -51,7 +51,7 @@ export default function SettingsPage() {
       </div>
     );
   const handleSave = async (data: NotPrefDto) => {
-    const { userId, posts, id, ...filteredData } = data;
+    const { userId, id, ...filteredData } = data;
     setSoundSettings(data.soundEnabled, data.vibrationEnabled);
     notificationMutation.mutate(filteredData as NotPrefDto);
   };

@@ -22,6 +22,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../../auth/entities/user.entity';
 import { NotificationPreferenceService } from '../services/notification-preference.service';
+import { NotificationResponseDto } from '../dto/response-notification.dto';
 import { getCorsOrigins } from '../../../common/config/cors-origins';
 import { RedisService } from '../../../common/redis/redis.service';
 import { PresenceService } from '../../../common/redis/presence.service';
@@ -168,6 +169,34 @@ export class NotificationsGateway
     this.server.to(`user:${userId}`).emit('unread_count', { count });
     return Promise.resolve();
   }
+
+  /**
+   * * Mirrors a read marker to every tab/device of the recipient.
+   *
+   * Reading a notification is an HTTP mutation (PATCH /notifications/:id/read); this
+   * broadcast exists so the user's *other* sockets stay in sync without repeating a
+   * command over the socket. Delivery is at-most-once by design: the tab that made the
+   * request already has the HTTP response, and everyone else converges on the next
+   * list fetch — a missed mirror event costs a stale dot, not lost data.
+   */
+  pushNotificationRead(
+    userId: string,
+    notification: NotificationResponseDto,
+    unreadCount: number,
+  ): void {
+    this.server
+      .to(`user:${userId}`)
+      .emit('notification_marked_as_read', notification);
+    this.server
+      .to(`user:${userId}`)
+      .emit('unread_count', { count: unreadCount });
+  }
+
+  /** Mirrors a mark-all to the recipient's other sockets (see pushNotificationRead). */
+  pushAllRead(userId: string, updatedCount: number): void {
+    this.server.to(`user:${userId}`).emit('mark_all_as_read', { updatedCount });
+    this.server.to(`user:${userId}`).emit('unread_count', { count: 0 });
+  }
   //TODO ================ SEND NOTIFICATION TO SINGLE USER =====================
   async sendNotificationToUser(userId: string, notification: any) {
     try {
@@ -196,58 +225,12 @@ export class NotificationsGateway
    * TODO ===================================================================================
    */
 
-  //TODO ============== MARK NOTIFICATION AS READ(VIA SOCKET) =============
-  @SubscribeMessage('mark_notification_read')
-  async handleMarkNotificationRead(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: { notificationId: string },
-  ) {
-    try {
-      //* 1.Get userId from the payload
-      const user = client.data.user as { userId: string };
-      //* 2.Update the notification
-      const updatedNotification = await this.notificationsService.markAsRead(
-        data.notificationId,
-        user.userId,
-      );
+  //* NOTE: `mark_notification_read` / `mark_all_as_read` are intentionally NOT
+  //* client-to-server events. A read marker is a normal HTTP mutation; running it over
+  //* both transports meant every click could execute the same UPDATE twice, and the
+  //* socket path had no response the caller could await or roll back. Clients PATCH
+  //* the REST endpoint; the service then calls pushNotificationRead/pushAllRead above.
 
-      //* 3.Send updated notification back to client
-      client.emit('notification_marked_as_read', updatedNotification);
-
-      //* 4.Get & Send the notification unread count
-      const unreadCount = await this.notificationsService.getUnreadCount(
-        user.userId,
-      );
-      client.emit('unread_count', { count: unreadCount });
-    } catch (error) {
-      this.logger.error(`Error marking notification as read:`, error);
-      client.emit('error', { message: 'Failed to mark notification as read' });
-    }
-  }
-
-  //TODO ========================MARK ALL AS READ ====================
-  @SubscribeMessage('mark_all_as_read')
-  async markAllNotificationsAsRead(@ConnectedSocket() client: Socket) {
-    try {
-      //* 1.Mark all notifications of a given user as read
-      const user = client.data.user as { userId: string };
-      const result = await this.notificationsService.markAllAsRead(user.userId);
-
-      //* 2.Send Confirmation
-      client.emit('mark_all_as_read', {
-        updatedCount: result.updatedCount,
-      });
-      //* 3.Update Unread count
-      client.emit('unread_count', {
-        count: 0,
-      });
-    } catch (error) {
-      this.logger.error(`Error marking all notifications as read:`, error);
-      client.emit('error', {
-        message: 'Failed to mark all notifications as read',
-      });
-    }
-  }
   //TODO====================== GET ONLINE STATUS ====================
   @SubscribeMessage('get_online_status')
   async handleGetOnlineStatus(

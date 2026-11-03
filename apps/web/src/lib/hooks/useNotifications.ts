@@ -1,18 +1,34 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { notificationsService } from "@/lib/api/notifications";
-import { useWebSocketStore } from "@/stores/websocket-store";
-import { Notification, UnreadCountResponse } from "@/types/notification";
+import {
+  MarkAllReadResponse,
+  MarkReadResponse,
+  Notification,
+  UnreadCountResponse,
+} from "@/types/notification";
 import { useUniversalInfiniteQuery } from "./useUniversalInfiniteQuery";
 import { toast } from "sonner";
 import api from "../api/axios";
+import {
+  NOTIFICATIONS_QUERY_KEY,
+  UNREAD_COUNT_QUERY_KEY,
+  adjustUnreadCountInCache,
+  clearNotificationsCache,
+  findNotification,
+  markAllNotificationsReadInCache,
+  markNotificationReadInCache,
+  removeNotificationFromCache,
+  restoreNotifications,
+  setUnreadCountInCache,
+  snapshotNotifications,
+  type NotificationsSnapshot,
+} from "../notifications/cache";
 
-const NOTIFICATIONS_QUERY_KEY = "notifications";
-const UNREAD_COUNT_QUERY_KEY = "unreadCount";
+//* ============================= READS =============================
 
-//todo ============> Hook for loading notifications via REST
+/** The list is read straight from the React Query cache — no merging with a second
+ * client-side copy. Socket events and mutations write into that same cache. */
 export function useNotifications() {
-  const { notifications: wsNotifications } = useWebSocketStore();
-
   const {
     data,
     hasNextPage,
@@ -22,17 +38,13 @@ export function useNotifications() {
     isError,
     isLoading,
   } = useUniversalInfiniteQuery<Notification>(
-    ["notifications"],
+    [NOTIFICATIONS_QUERY_KEY],
     "notifications",
-    20
+    20,
   );
-  //* 2. Flatten the nested pages into a single array
-  const rawData = data?.pages.flatMap((page) => page.items) ?? [];
-  const fullNotifications = [...rawData, ...wsNotifications];
-  //* 3. Deduplicate by notification ID
-  const notifications = Array.from(
-    new Map(fullNotifications.map((n) => [n.id, n])).values()
-  );
+
+  const notifications = data?.pages.flatMap((page) => page.items) ?? [];
+
   return {
     notifications,
     refetch,
@@ -45,95 +57,153 @@ export function useNotifications() {
   };
 }
 
-// todo ===========> Hook for unread count (combines REST initial + WebSocket updates)
+/** Unread count is a normal query. Socket `unread_count` events write into it via
+ * `setUnreadCountInCache`, so there is a single value and a single owner. */
 export function useUnreadCount() {
-  const { unreadCount: wsUnreadCount } = useWebSocketStore();
-
-  // Fetch from REST as backup
   const query = useQuery<UnreadCountResponse>({
     queryKey: [UNREAD_COUNT_QUERY_KEY],
     queryFn: async () => {
       const { data } = await notificationsService.getUnreadCount();
       return data;
     },
-    enabled: !wsUnreadCount,
     refetchOnWindowFocus: false,
   });
-  const count = wsUnreadCount ?? query.data?.count ?? 0;
+
   return {
-    isLoading: query.isLoading && !wsUnreadCount,
+    isLoading: query.isLoading,
     isError: query.isError,
-    count,
+    count: query.data?.count ?? 0,
   };
 }
 
-//todo ===============>  Hook for marking as read (uses both REST and WebSocket)
+//* ============================ MUTATIONS ============================
+
+interface MutationContext {
+  snapshot: NotificationsSnapshot;
+  wasUnread: boolean;
+}
+
+/** Marks one notification read. The PATCH is the only place the write happens;
+ * the list and the badge move immediately and roll back together on failure. */
 export function useMarkAsRead() {
   const queryClient = useQueryClient();
-  const { markAsRead: wsMarkAsRead } = useWebSocketStore();
 
-  return useMutation<Notification, Error, string>({
-    mutationFn: async (notificationId: string) => {
-      const response = await notificationsService.markAsRead(notificationId);
-      return response.data;
+  return useMutation<MarkReadResponse, Error, string, MutationContext>({
+    mutationFn: async (notificationId) => {
+      const { data } = await notificationsService.markAsRead(notificationId);
+      return data;
     },
-    onMutate: (notificationId) => {
-      //* Optimistically update via WebSocket immediately
-      wsMarkAsRead(notificationId);
+    onMutate: async (notificationId) => {
+      await queryClient.cancelQueries({ queryKey: [NOTIFICATIONS_QUERY_KEY] });
+      await queryClient.cancelQueries({ queryKey: [UNREAD_COUNT_QUERY_KEY] });
+
+      const snapshot = snapshotNotifications();
+      const wasUnread = findNotification(notificationId)?.read === false;
+
+      markNotificationReadInCache(notificationId);
+      if (wasUnread) adjustUnreadCountInCache(-1);
+
+      return { snapshot, wasUnread };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [NOTIFICATIONS_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [UNREAD_COUNT_QUERY_KEY] });
+    onError: (_error, _notificationId, context) => {
+      if (context) restoreNotifications(context.snapshot);
+      toast.error("Could not mark the notification as read");
+    },
+    onSuccess: (data) => {
+      //* The server's count is authoritative — no follow-up refetch.
+      if (data?.unreadCount !== undefined) {
+        setUnreadCountInCache(data.unreadCount);
+      }
     },
   });
 }
 
-// todo ================> Hook for marking all as read
 export function useMarkAllAsRead() {
   const queryClient = useQueryClient();
-  const { markAllAsRead: wsMarkAllAsRead } = useWebSocketStore();
 
-  return useMutation<{ message: string }, Error, void>({
+  return useMutation<MarkAllReadResponse, Error, void, MutationContext>({
     mutationFn: async () => {
-      const response = notificationsService.markAllAsRead();
-      return (await response).data;
+      const { data } = await notificationsService.markAllAsRead();
+      return data;
     },
-    onMutate: () => {
-      wsMarkAllAsRead();
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: [NOTIFICATIONS_QUERY_KEY] });
+      await queryClient.cancelQueries({ queryKey: [UNREAD_COUNT_QUERY_KEY] });
+
+      const snapshot = snapshotNotifications();
+      markAllNotificationsReadInCache();
+      setUnreadCountInCache(0);
+
+      return { snapshot, wasUnread: true };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [NOTIFICATIONS_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [UNREAD_COUNT_QUERY_KEY] });
+    onError: (_error, _variables, context) => {
+      if (context) restoreNotifications(context.snapshot);
+      toast.error("Could not mark all notifications as read");
     },
-    onError: (error) => {
-      console.error("Failed to mark all notifications as read:", error);
+    onSuccess: (data) => {
+      if (data?.unreadCount !== undefined) {
+        setUnreadCountInCache(data.unreadCount);
+      }
     },
   });
 }
 
-//todo ===============> Hook for deleting notification
 export function useDeleteNotification() {
   const queryClient = useQueryClient();
-  const { removeNotification: wsRemoveNotification } = useWebSocketStore();
-  return useMutation({
-    mutationFn: async (notificationId: string) => {
-      const response = await notificationsService.deleteNotification(
-        notificationId
-      );
-      return response.data;
+
+  return useMutation<void, Error, string, MutationContext>({
+    mutationFn: async (notificationId) => {
+      await notificationsService.deleteNotification(notificationId);
     },
-    onMutate: (notificationId) => {
-      //* Optimistically remove from WebSocket store
-      wsRemoveNotification(notificationId);
+    onMutate: async (notificationId) => {
+      await queryClient.cancelQueries({ queryKey: [NOTIFICATIONS_QUERY_KEY] });
+
+      const snapshot = snapshotNotifications();
+      const wasUnread = findNotification(notificationId)?.read === false;
+
+      removeNotificationFromCache(notificationId);
+      if (wasUnread) adjustUnreadCountInCache(-1);
+
+      return { snapshot, wasUnread };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [NOTIFICATIONS_QUERY_KEY] });
-    },
-    onError: () => {
+    onError: (_error, _notificationId, context) => {
+      if (context) restoreNotifications(context.snapshot);
       toast.error("Failed to delete notification");
     },
   });
 }
+
+export function useDeleteAllNotifications() {
+  const queryClient = useQueryClient();
+
+  return useMutation<{ message: string }, Error, void, MutationContext>({
+    mutationFn: async () => {
+      const { data } = await notificationsService.deleteAll();
+      return data;
+    },
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: [NOTIFICATIONS_QUERY_KEY] });
+      await queryClient.cancelQueries({ queryKey: [UNREAD_COUNT_QUERY_KEY] });
+
+      const snapshot = snapshotNotifications();
+      clearNotificationsCache();
+      setUnreadCountInCache(0);
+
+      return { snapshot, wasUnread: true };
+    },
+    onSuccess: () => {
+      toast.success("All notifications have been deleted");
+      //* Refetch the (now empty) pages so pagination cursors match the server.
+      queryClient.invalidateQueries({ queryKey: [NOTIFICATIONS_QUERY_KEY] });
+    },
+    onError: (_error, _variables, context) => {
+      if (context) restoreNotifications(context.snapshot);
+      toast.error("Notifications could not be deleted");
+    },
+  });
+}
+
+//* ============================ FOLLOW / MUTE ============================
 
 export function useFollowToggle() {
   const queryClient = useQueryClient();

@@ -20,6 +20,7 @@ import {
 } from "@/lib/hooks/useNotifications";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 const notificationIcons: Record<string, React.ReactNode> = {
   LIKE: <Heart className="h-4 w-4 text-pink-500" />,
@@ -50,6 +51,7 @@ export function NotificationItem({
   notification,
   showActions = false,
 }: NotificationItemProps) {
+  const router = useRouter();
   const { mutate: markAsRead, isPending } = useMarkAsRead();
   const deleteMutation = useDeleteNotification();
   const icon = notificationIcons[notification.type] || (
@@ -60,15 +62,19 @@ export function NotificationItem({
     notificationMessages[notification.type]?.(actorName) || "New notification";
 
   const handleClick = () => {
+    //* Fire-and-forget: the mutation lives on the QueryClient (not this component),
+    //* so client-side navigation cannot cancel it. `window.location.href` forced a
+    //* full document load, which aborted the in-flight PATCH — the "sometimes stays
+    //* unread" symptom. `router.push` keeps the SPA alive and the request running.
     if (!notification.read && !isPending) {
       markAsRead(notification.id);
     }
     if (notification.postId) {
-      window.location.href = `/posts/${notification.postId}`;
+      router.push(`/posts/${notification.postId}`);
     } else if (notification.type === "FOLLOW") {
-      window.location.href = `/profile/${notification.actor.id}`;
+      router.push(`/profile/${notification.actor.id}`);
     } else if (notification.type === "MESSAGE" && notification.conversationId) {
-      window.location.href = `/messages/${notification.conversationId}`;
+      router.push(`/messages/${notification.conversationId}`);
     }
   };
 

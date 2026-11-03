@@ -27,6 +27,17 @@ export interface FanOutJobData {
   authorId: string;
 }
 
+/** A row returned by `INSERT ... RETURNING *`, with database (snake_case) column
+ * names — see the SnakeNamingStrategy note where it is consumed. */
+interface FanOutNotificationRow {
+  id: string;
+  created_at: Date | string;
+  type: NotificationType;
+  recipient_id: string;
+  post_id: string | null;
+  read: boolean;
+}
+
 /**
  * One worker for the `notifications` queue, dispatching by job name — a second
  * Processor on the same queue would just split jobs between two workers, not route
@@ -111,21 +122,49 @@ export class NotificationsProcessor extends WorkerHost {
           metadata: { content: post.content },
         }));
 
-        await this.notificationRepo
+        //* `RETURNING *` yields only the rows that were actually inserted (the
+        //* duplicates swallowed by ON CONFLICT DO NOTHING are omitted) — that is what
+        //* lets the WS payload carry a real id/createdAt instead of a stub. Raw rows
+        //* come back with database column names, and the app's SnakeNamingStrategy
+        //* (app.module.ts) makes those snake_case.
+        const insertResult = await this.notificationRepo
           .createQueryBuilder()
           .insert()
           .into(Notification)
           .values(values)
           .orIgnore()
+          .returning('*')
           .execute();
+        const inserted = (insertResult.raw ?? []) as FanOutNotificationRow[];
 
-        for (const recipientId of allowedRecipientIds) {
+        //* Every follower's following-feed cache now includes the new post, whether
+        //* or not they got a (deduped) notification row.
+        await Promise.all(
+          allowedRecipientIds.map((recipientId) =>
+            this.cacheService.bumpVersion(`following_feed:v:${recipientId}`),
+          ),
+        );
+
+        const actor = {
+          id: author.id,
+          username: author.username,
+          firstName: author.firstName,
+          avatar: author.avatar ?? '',
+        };
+
+        for (const row of inserted) {
+          //* Bump first: sendNotificationToUser looks the fresh unread count up.
+          await this.notificationsService.bumpNotificationsCache(
+            row.recipient_id,
+          );
           this.notificationGateway
-            .sendNotificationToUser(recipientId, {
-              type: NotificationType.SYSTEM,
-              actorId: data.authorId,
-              postId: data.postId,
-              metadata: { content: post.content },
+            .sendNotificationToUser(row.recipient_id, {
+              id: row.id,
+              createdAt: new Date(row.created_at).toISOString(),
+              type: row.type,
+              actor,
+              postId: row.post_id ?? undefined,
+              read: row.read,
             })
             .catch((error) => {
               this.logger.error(
@@ -133,11 +172,6 @@ export class NotificationsProcessor extends WorkerHost {
                 error,
               );
             });
-          await this.notificationsService.bumpNotificationsCache(recipientId);
-          //* This follower's following-feed cache now includes the new post.
-          await this.cacheService.bumpVersion(
-            `following_feed:v:${recipientId}`,
-          );
         }
       }
 

@@ -4,11 +4,9 @@ import { useState, useRef } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Bell, Mail, Smartphone, Settings } from "lucide-react";
+import { Bell, Settings } from "lucide-react";
 import { toast } from "sonner";
 import InAppNotifications from "./InAppNotifications";
-import EmailNotifications from "./EmailNotifications";
-import PushNotifications from "./PushNotifications";
 import AdvancedSettings from "./AdvancedSettings";
 import { NotPrefDto } from "@/types/notification";
 
@@ -78,20 +76,6 @@ export default function NotificationPreferences({
           />
         </TabsContent>
 
-        <TabsContent value="email">
-          <EmailNotifications
-            preferences={preferences}
-            onUpdate={updatePreference}
-          />
-        </TabsContent>
-
-        <TabsContent value="push">
-          <PushNotifications
-            preferences={preferences}
-            onUpdate={updatePreference}
-          />
-        </TabsContent>
-
         <TabsContent value="advanced">
           <AdvancedSettings
             preferences={preferences}
@@ -121,18 +105,10 @@ function Header() {
 
 function TabNavigation() {
   return (
-    <TabsList className="grid grid-cols-4 mb-8">
+    <TabsList className="grid grid-cols-2 mb-8">
       <TabsTrigger value="in-app" className="flex items-center gap-2">
         <Bell className="h-4 w-4" />
         In-App
-      </TabsTrigger>
-      <TabsTrigger value="email" className="flex items-center gap-2">
-        <Mail className="h-4 w-4" />
-        Email
-      </TabsTrigger>
-      <TabsTrigger value="push" className="flex items-center gap-2">
-        <Smartphone className="h-4 w-4" />
-        Push
       </TabsTrigger>
       <TabsTrigger value="advanced" className="flex items-center gap-2">
         <Settings className="h-4 w-4" />
@@ -166,7 +142,6 @@ function ActionButtons({ onSave, onReset, isLoading }: ActionButtonsProps) {
 function getDefaultPreferences(): NotPrefDto {
   return {
     id: "",
-    posts: true,
     userId: "",
     likes: true,
     replies: true,
@@ -174,17 +149,8 @@ function getDefaultPreferences(): NotPrefDto {
     follows: true,
     mentions: true,
     system: true,
-    emailDigest: true,
-    emailSystem: false,
-    pushLikes: true,
-    pushReplies: true,
-    pushReposts: true,
-    pushFollows: true,
-    pushMentions: true,
-    pushSystem: false,
     soundEnabled: true,
     vibrationEnabled: true,
-    deliveryTiming: "immediate",
     mutedUsers: [],
     mutedKeywords: [],
   };

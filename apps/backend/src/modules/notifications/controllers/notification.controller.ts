@@ -108,8 +108,19 @@ export class NotificationsController {
   })
   @ApiResponse({
     status: 200,
-    description: 'Notification marked as read',
-    type: NotificationResponseDto,
+    description:
+      "Notification marked as read, with the recipient's new unread count",
+    schema: {
+      type: 'object',
+      properties: {
+        notification: { $ref: '#/components/schemas/NotificationResponseDto' },
+        unreadCount: {
+          type: 'number',
+          description: 'Unread notifications remaining after this update',
+          example: 4,
+        },
+      },
+    },
   })
   @ApiResponse({
     status: 403,
@@ -154,6 +165,12 @@ export class NotificationsController {
           type: 'number',
           description: 'Number of notifications marked as read',
           example: 15,
+        },
+        unreadCount: {
+          type: 'number',
+          description:
+            'Unread notifications remaining (always 0 after this call)',
+          example: 0,
         },
       },
     },

@@ -16,3 +16,13 @@ export type Notification = NotificationDto;
 export interface UnreadCountResponse {
   count: number;
 }
+
+export interface MarkReadResponse {
+  notification: Notification;
+  unreadCount: number;
+}
+
+export interface MarkAllReadResponse {
+  updatedCount: number;
+  unreadCount: number;
+}

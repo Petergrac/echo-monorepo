@@ -2,20 +2,16 @@ import { useEffect } from "react";
 import { useWebSocketStore } from "../../stores/websocket-store";
 
 export const useWebSocket = () => {
+  //* Notification list/badge state is not part of this store any more — read it with
+  //* `useNotifications()` / `useUnreadCount()` (React Query owns it).
   const {
     socket,
     isConnected,
     onlineUsers,
-    notifications,
-    unreadCount,
     initializeSocket,
-    markAsRead,
-    markAllAsRead,
     getOnlineStatus,
     resetPreferences,
     checkPermission,
-    clearNotifications,
-    removeNotification,
   } = useWebSocketStore();
 
   //* Auto-initialize socket on mount
@@ -33,15 +29,9 @@ export const useWebSocket = () => {
     socket,
     isConnected,
     onlineUsers,
-    notifications,
-    unreadCount,
-    markAsRead,
-    markAllAsRead,
     getOnlineStatus,
     resetPreferences,
     checkPermission,
-    clearNotifications,
-    removeNotification,
   };
 };
 

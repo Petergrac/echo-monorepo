@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Bell, Mail, Smartphone } from "lucide-react";
+import { Bell } from "lucide-react";
 import { NotPrefDto } from "@/types/notification";
 
 interface NotificationPreferencesSummaryProps {
@@ -21,19 +21,6 @@ export default function NotificationPreferencesSummary({
     preferences.system,
   ].filter(Boolean).length;
 
-  const activeEmailCount = [
-    preferences.emailDigest,
-    preferences.emailSystem,
-  ].filter(Boolean).length;
-
-  const activePushCount = [
-    preferences.pushLikes,
-    preferences.pushReplies,
-    preferences.pushReposts,
-    preferences.pushFollows,
-    preferences.pushMentions,
-    preferences.pushSystem,
-  ].filter(Boolean).length;
   return (
     <Card>
       <CardHeader>
@@ -47,20 +34,6 @@ export default function NotificationPreferencesSummary({
           icon={<Bell className="h-4 w-4 text-muted-foreground" />}
           label="In-App Notifications"
           activeCount={activeInAppCount}
-          totalCount={6}
-        />
-
-        <SummaryItem
-          icon={<Mail className="h-4 w-4 text-muted-foreground" />}
-          label="Email Notifications"
-          activeCount={activeEmailCount}
-          totalCount={2}
-        />
-
-        <SummaryItem
-          icon={<Smartphone className="h-4 w-4 text-muted-foreground" />}
-          label="Push Notifications"
-          activeCount={activePushCount}
           totalCount={6}
         />
 

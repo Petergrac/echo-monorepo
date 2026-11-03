@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import {
+  useDeleteAllNotifications,
   useMarkAllAsRead,
   useNotifications,
   useUnreadCount,
@@ -12,12 +13,8 @@ import {
 import { NotificationItem } from "@/components/notifications/NotificationItem";
 import { EmptyState } from "@/components/notifications/EmptyState";
 import Link from "next/link";
-import { useWebSocketStore } from "@/stores/websocket-store";
 import InfiniteScrollTrigger from "@/components/shared/infiniteScrollTrigger";
 import BackBar from "@/components/post/post-detail/Back-Bar";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import api from "@/lib/api/axios";
-import { toast } from "sonner";
 
 function NotificationsClient() {
   const [activeTab, setActiveTab] = useState<"all" | "unread">("all");
@@ -31,42 +28,27 @@ function NotificationsClient() {
     isLoading,
     fetchNextPage,
   } = useNotifications();
-  const queryClient = useQueryClient();
-  const mutation = useMutation({
-    mutationFn: () => {
-      return api.delete("notifications/delete/delete-all");
-    },
-    onSuccess: () => {
-      toast.success("All notifications have been deleted");
-      queryClient.invalidateQueries({
-        queryKey: ["notifications"],
-      });
-    },
-    onError: () => {
-      toast.error("Notifications could not be deleted");
-    },
-  });
 
-  //* Get unread count (combines REST + WebSocket)
+  //* Unread count comes from the React Query cache (REST initial + socket updates).
   const { count: unreadCount } = useUnreadCount();
-  //* Mutation for marking all as read
   const { mutate: markAllAsRead, isPending: isMarkingAll } = useMarkAllAsRead();
-  //* Get clearNotifications from WebSocket store
-  const { clearNotifications } = useWebSocketStore();
-  //* Filter notifications based on active tab
+  const { mutate: deleteAll, isPending: isClearing } = useDeleteAllNotifications();
 
   const filteredNotifications =
     activeTab === "unread"
       ? notifications.filter((n) => !n.read)
       : notifications;
+
+  //* The badge can lag behind the list (e.g. a page fetched while a socket event was
+  //* in flight), so "is there anything unread?" is answered by the union of both —
+  //* otherwise the button sits disabled while unread rows are on screen.
+  const hasUnread = unreadCount > 0 || notifications.some((n) => !n.read);
+
   const handleMarkAllAsRead = () => {
-    if (unreadCount > 0) {
-      markAllAsRead();
-    }
+    markAllAsRead();
   };
   const handleClearAll = () => {
-    clearNotifications();
-    mutation.mutate();
+    deleteAll();
   };
 
   if (isLoading) {
@@ -118,7 +100,7 @@ function NotificationsClient() {
               variant="outline"
               size="sm"
               onClick={handleMarkAllAsRead}
-              disabled={unreadCount === 0 || isMarkingAll}
+              disabled={!hasUnread || isMarkingAll}
             >
               <CheckCheck className="h-4 w-4 mr-2" />
               {isMarkingAll ? "Marking..." : "Mark all read"}
@@ -127,7 +109,7 @@ function NotificationsClient() {
               variant="outline"
               size="sm"
               onClick={handleClearAll}
-              disabled={notifications.length === 0}
+              disabled={notifications.length === 0 || isClearing}
             >
               <Trash2 className="h-4 w-4 mr-2" />
               Clear all

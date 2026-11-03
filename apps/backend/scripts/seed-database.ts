@@ -1388,20 +1388,10 @@ class DatabaseSeeder {
     console.log('Creating notification preferences…');
     const prefRepo = this.dataSource.getRepository(NotificationPreferences);
 
+    //? Every remaining column is a real toggle, so the entity defaults (all on,
+    //? nothing muted) are exactly what the seed wants — no overrides needed.
     const prefs = users.map((user) =>
-      prefRepo.create({
-        user,
-        userId: user.id,
-        //? In-app and push stay on; email stays off so a demo never sends mail.
-        emailLikes: false,
-        emailReplies: false,
-        emailReposts: false,
-        emailFollows: false,
-        emailMentions: false,
-        emailSystem: false,
-        emailDigest: false,
-        deliveryTiming: 'digest',
-      }),
+      prefRepo.create({ user, userId: user.id }),
     );
 
     await prefRepo.save(prefs);
