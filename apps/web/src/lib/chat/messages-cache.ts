@@ -1,18 +1,14 @@
 import type { InfiniteData } from "@tanstack/react-query";
-import type { PageMeta } from "@echo/shared";
 import { queryClient } from "@/lib/queryClient";
 import { ChatMessage } from "@/types/chat";
 
-/**
- * The TanStack Query cache for `["messages", conversationId]` (see `useMessages`) is
- * the single source of truth for message data — REST history and live socket events
- * both land here. Nothing else (no parallel Zustand map) holds a copy, so a reaction/
- * read-receipt/edit on a message loaded from history is never applied to a copy the
- * screen isn't reading from (see MSG-ARCH-1).
- */
+/** Single source of truth for message data — REST history and live socket events
+ *  both land in the `["messages", <id>]` key family. */
 export interface MessagesPage {
+  mode: "cursor";
   items: ChatMessage[];
-  pagination: PageMeta;
+  nextCursor: string | null;
+  hasMore: boolean;
 }
 type MessagesData = InfiniteData<MessagesPage>;
 
@@ -21,12 +17,14 @@ export const messagesQueryKey = (conversationId: string) => [
   conversationId,
 ];
 
+/** Prefix-matched: `useMessages` appends extra params, so the live key is
+ *  `["messages", id, ""]` — an exact-key write silently landed in a phantom entry. */
 function mutate(
   conversationId: string,
   updater: (pages: MessagesPage[]) => MessagesPage[],
 ) {
-  queryClient.setQueryData<MessagesData>(
-    messagesQueryKey(conversationId),
+  queryClient.setQueriesData<MessagesData>(
+    { queryKey: messagesQueryKey(conversationId) },
     (old) => {
       //* No cached history for this conversation (not opened yet, or evicted) —
       //* nothing to merge a live update into; it'll be fetched fresh when opened.
@@ -81,6 +79,12 @@ function patchAt(
   );
 }
 
+/** A message is addressable only by its server id or by the client key reconciling
+ *  it — a pending message has no server id, and null must never match null. */
+function isSameMessage(m: ChatMessage, id: string): boolean {
+  return m.id === id || m.clientMessageId === id;
+}
+
 /**
  * Adds a brand-new message (optimistic send or live socket echo). If a message
  * with the same `id` or `clientMessageId` already exists (the optimistic bubble
@@ -94,9 +98,9 @@ export function upsertMessage(conversationId: string, message: ChatMessage) {
     const found = findMessage(
       pages,
       (m) =>
-        m.id === message.id ||
         (!!message.clientMessageId &&
-          m.clientMessageId === message.clientMessageId),
+          m.clientMessageId === message.clientMessageId) ||
+        (!!message.id && m.id === message.id),
     );
     if (found) {
       //* The optimistic bubble's media preview was a local blob: URL — release it
@@ -114,7 +118,7 @@ export function upsertMessage(conversationId: string, message: ChatMessage) {
 /** Drops an optimistic message outright — used when a send is cancelled. */
 export function removeMessage(conversationId: string, messageId: string) {
   mutate(conversationId, (pages) => {
-    const found = findMessage(pages, (m) => m.id === messageId);
+    const found = findMessage(pages, (m) => isSameMessage(m, messageId));
     if (!found) return pages;
     const localUrl = pages[found.pageIndex].items[found.itemIndex].media?.url;
     if (localUrl?.startsWith("blob:")) URL.revokeObjectURL(localUrl);
@@ -126,14 +130,15 @@ export function removeMessage(conversationId: string, messageId: string) {
   });
 }
 
-/** Partial update to a single message already in the cache (e.g. clearing `isSending`). */
+/** Partial update to a cached message. Matches `clientMessageId` too — an acked send
+ *  renames the optimistic entry to its server id while callers still hold the old one. */
 export function patchMessage(
   conversationId: string,
   messageId: string,
   updates: Partial<ChatMessage>,
 ) {
   mutate(conversationId, (pages) => {
-    const found = findMessage(pages, (m) => m.id === messageId);
+    const found = findMessage(pages, (m) => isSameMessage(m, messageId));
     if (!found) return pages;
     return patchAt(pages, found.pageIndex, found.itemIndex, (m) => ({
       ...m,
@@ -146,12 +151,15 @@ export function getMessage(
   conversationId: string,
   messageId: string,
 ): ChatMessage | undefined {
-  const data = queryClient.getQueryData<MessagesData>(
-    messagesQueryKey(conversationId),
-  );
-  for (const page of data?.pages ?? []) {
-    const found = page.items.find((m) => m.id === messageId);
-    if (found) return found;
+  //* Prefix match — see the note above `mutate`.
+  const entries = queryClient.getQueriesData<MessagesData>({
+    queryKey: messagesQueryKey(conversationId),
+  });
+  for (const [, data] of entries) {
+    for (const page of data?.pages ?? []) {
+      const found = page.items.find((m) => isSameMessage(m, messageId));
+      if (found) return found;
+    }
   }
   return undefined;
 }
@@ -219,7 +227,7 @@ export function applyMessagesRead(
     pages.map((page) => ({
       ...page,
       items: page.items.map((m) =>
-        idSet.has(m.id) && !m.readBy?.includes(userId)
+        m.id !== null && idSet.has(m.id) && !m.readBy?.includes(userId)
           ? { ...m, readBy: [...(m.readBy ?? []), userId] }
           : m,
       ),

@@ -2,6 +2,7 @@ import type {
   ConversationDto,
   MessageDto,
   MessageMediaDto,
+  PageMeta,
   ParticipantDto,
   ReactionDto,
   ReadReceiptDto,
@@ -21,7 +22,9 @@ export type MediaInfo = MessageMediaDto;
 // UI-only view types: `mapper.ts` maps the wire types above onto these, layering in
 // client-only state (isSending/isError/isOnline) the backend never sends.
 export interface ChatMessage {
-  id: string;
+  /** Server-assigned id — null while the message is only optimistic. Never put a
+   *  client-generated value here; server actions must be disabled instead. */
+  id: string | null;
   content: string;
   type: ChatType;
   status: "sent" | "delivered" | "read" | "failed";
@@ -69,6 +72,12 @@ export interface ConversationParticipant {
   notificationEnabled: boolean;
   user: ApiUser;
   isOnline: boolean;
+}
+
+/** Cached response shape for `GET /chat/conversations` (one entry per page/limit). */
+export interface ConversationsPage {
+  conversations: Conversation[];
+  pagination: PageMeta;
 }
 
 export interface Conversation {

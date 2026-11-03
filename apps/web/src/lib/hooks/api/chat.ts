@@ -2,7 +2,13 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../api/axios";
 import { useUniversalInfiniteQuery } from "../useUniversalInfiniteQuery";
 import { uploadMediaFile } from "@/lib/upload/uploadMedia";
-import { ChatMessage, Conversation } from "@/types/chat";
+import {
+  ApiConversation,
+  ChatMessage,
+  Conversation,
+  ConversationsPage,
+} from "@/types/chat";
+import { mapConversation, mapConversationsPage } from "@/lib/mapper";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { removeMessage } from "@/lib/chat/messages-cache";
@@ -13,13 +19,19 @@ interface UpdateConversationType {
 }
 //* Conversation endpoints
 export const useConversations = (page = 1, limit = 50) => {
-  return useQuery({
+  return useQuery<ConversationsPage>({
     queryKey: ["conversations", page, limit],
     queryFn: async () => {
-      const response = await api.get(
+      const { data } = await api.get(
         `chat/conversations?page=${page}&limit=${limit}`,
       );
-      return response.data;
+      //* Cache stores the UI shape, so socket patches and the REST refetch agree.
+      return mapConversationsPage(
+        data as {
+          conversations: ApiConversation[];
+          pagination: ConversationsPage["pagination"];
+        },
+      );
     },
   });
 };
@@ -28,8 +40,8 @@ export const useConversation = (id: string) => {
   return useQuery<Conversation>({
     queryKey: ["conversation", id],
     queryFn: async () => {
-      const response = await api.get(`chat/conversations/${id}`);
-      return response.data;
+      const { data } = await api.get(`chat/conversations/${id}`);
+      return mapConversation(data as ApiConversation);
     },
     enabled: !!id,
   });
@@ -153,10 +165,9 @@ export const useSendMessage = () => {
       );
       return response.data;
     },
-    onSuccess: (variables) => {
-      queryClient.invalidateQueries({
-        queryKey: ["messages", variables.conversationId],
-      });
+    //* `useChat` reconciles the returned message into the cache itself, so only the
+    //* denormalized conversation preview needs a refetch.
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["conversations"] });
     },
   });
@@ -183,9 +194,9 @@ export const useEditMessage = (conversationId: string) => {
     },
     onSuccess: () => {
       toast.success("Message updated successfully");
-      queryClient.invalidateQueries({
-        queryKey: ["conversations", conversationId],
-      });
+      //* The old `["conversations", conversationId]` key matched no cached entry
+      //* (the list is keyed by page/limit) — the edit also changes the preview.
+      queryClient.invalidateQueries({ queryKey: ["conversations"] });
       queryClient.invalidateQueries({
         queryKey: ["messages", conversationId],
       });

@@ -1961,7 +1961,6 @@ class DatabaseSeeder {
 
       const receipts: MessageReadReceipt[] = [];
       const reactions: MessageReaction[] = [];
-      let unreadTotal = 0;
 
       for (const participant of participantRows) {
         const received = messages.filter(
@@ -1994,8 +1993,6 @@ class DatabaseSeeder {
             : new Date(
                 messages[messages.length - 1].createdAt.getTime() + 60_000,
               );
-        unreadTotal += unread.length;
-
         for (const message of unread) {
           this.queueNotification({
             type: NotificationType.MESSAGE,
@@ -2039,7 +2036,6 @@ class DatabaseSeeder {
       conversation.lastMessageId = lastMessage.id;
       conversation.lastMessageAt = lastMessage.createdAt;
       conversation.messageCount = messages.length;
-      conversation.unreadCount = unreadTotal;
       await conversationRepo.save(conversation);
 
       await participantRepo.save(participantRows);

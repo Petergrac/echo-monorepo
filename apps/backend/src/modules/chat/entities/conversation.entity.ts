@@ -55,9 +55,6 @@ export class Conversation extends CoreEntity {
   @Column({ default: 0 })
   messageCount: number;
 
-  @Column({ default: 0 })
-  unreadCount: number; //? Total unread messages in conversation
-
   @Column({ type: 'timestamptz', nullable: true })
   lastMessageAt: Date;
 

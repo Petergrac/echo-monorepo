@@ -46,7 +46,12 @@ export default function ConversationPage() {
     markVisibleMessagesRead,
     sendMessage,
   } = useChat();
-  const { getOnlineUsers, onlineUsers } = useChatStore();
+  const {
+    getOnlineUsers,
+    onlineUsers,
+    setActiveConversation,
+    leaveConversation: leaveConversationRoom,
+  } = useChatStore();
 
   const {
     data: conversationData,
@@ -70,9 +75,10 @@ export default function ConversationPage() {
   const [replyToMessage, setReplyToMessage] = useState<ChatMessage | null>(null);
   const editMessageMutation = useEditMessage(conversationId);
 
-  //* Load conversation when page loads
+  //* Compare ids, not just presence: a stale store entry would make the header and
+  //* `sendMessage` (which posts to `activeConversation.id`) use the wrong conversation.
   useEffect(() => {
-    if (conversationData && !activeConversation) {
+    if (conversationData && activeConversation?.id !== conversationData.id) {
       selectConversation(conversationData);
     }
     getOnlineUsers();
@@ -82,6 +88,17 @@ export default function ConversationPage() {
     selectConversation,
     getOnlineUsers,
   ]);
+
+  //* Leaving must clear "active", or messages arriving in this chat while the user
+  //* is elsewhere get auto-marked read without ever being on screen.
+  useEffect(() => {
+    return () => {
+      if (useChatStore.getState().activeConversation?.id === conversationId) {
+        leaveConversationRoom(conversationId);
+        setActiveConversation(null);
+      }
+    };
+  }, [conversationId, leaveConversationRoom, setActiveConversation]);
 
   //* A GET no longer marks messages read as a side effect (that caused unread
   //* counts to flip back — see the backend's mark-as-read consolidation), so the
@@ -297,7 +314,9 @@ export default function ConversationPage() {
 
               return (
                 <MessageBubble
-                  key={message.id}
+                  //* Stable across the null→server-id swap, so acknowledging a send
+                  //* doesn't remount the bubble and drop its local state.
+                  key={message.clientMessageId ?? message.id ?? message.createdAt}
                   message={message}
                   onStartEdit={setEditMessage}
                   setReplyToMessage={setReplyToMessage}

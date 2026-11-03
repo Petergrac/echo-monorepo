@@ -12,6 +12,10 @@ const CHAT_WS_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3000";
 //* Chat Socket instance
 let chatSocket: Socket | null = null;
 
+//* `emitChatEvent` drops joins while the socket is connecting, so the server never
+//* sees the room membership it uses to pick `new_message` over `message_notification`.
+let pendingJoinConversationId: string | null = null;
+
 //* Event types specific to chat — reconciled against what chat.gateway.ts actually
 //* emits/listens for (see @echo/shared's chat contract).
 export type ChatWebSocketEventMap = ChatClientToServerEvents &
@@ -47,6 +51,15 @@ export const initializeChatSocket = (): Socket => {
     reconnectionDelay: 1000,
   });
 
+  //* Replay the held join on every connect — room membership dies with the socket.
+  chatSocket.on("connect", () => {
+    const pending = pendingJoinConversationId;
+    pendingJoinConversationId = null;
+    if (pending) {
+      chatSocket?.emit("join_conversation", { conversationId: pending });
+    }
+  });
+
   return chatSocket;
 };
 
@@ -75,11 +88,21 @@ export const emitChatEvent = <T extends keyof ChatWebSocketEventMap>(
 
 //* 5. Join conversation room
 export const joinConversationRoom = (conversationId: string): void => {
-  emitChatEvent("join_conversation", { conversationId });
+  if (!chatSocket?.connected) {
+    //* Held until `connect` instead of dropped, or an open conversation gets
+    //* notifications rather than live messages.
+    pendingJoinConversationId = conversationId;
+    return;
+  }
+  pendingJoinConversationId = null;
+  chatSocket.emit("join_conversation", { conversationId });
 };
 
 //* 6. Leave conversation room
 export const leaveConversationRoom = (conversationId: string): void => {
+  if (pendingJoinConversationId === conversationId) {
+    pendingJoinConversationId = null;
+  }
   emitChatEvent("leave_conversation", { conversationId });
 };
 

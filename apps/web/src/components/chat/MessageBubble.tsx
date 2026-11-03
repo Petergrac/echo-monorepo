@@ -91,15 +91,15 @@ export function MessageBubble({
   }, [message.reactions, currentUser?.id]);
 
   const handleReaction = (emoji: string) => {
+    //* No server id yet (still sending, or failed) — reacting would post one.
+    if (!message.id || message.isSending) return;
     addReaction(message.id, emoji);
   };
 
   const handleReply = () => {
-    //* A message still "Sending..." only has a client-generated temp id — it was
-    //* never persisted, so replying to it now would send a replyToId the server
-    //* can't find. Wait for the real echo (isSending false) before allowing reply.
-    if (setReplyToMessage && !message.isSending) {
-      setReplyToMessage(message as unknown as ChatMessage);
+    //* A pending message was never persisted, so its id can't be a replyToId.
+    if (setReplyToMessage && message.id && !message.isSending) {
+      setReplyToMessage(message);
     }
   };
 
@@ -276,7 +276,10 @@ export function MessageBubble({
                   <button
                     type="button"
                     className="underline hover:no-underline"
-                    onClick={() => retryMessage(message.conversationId, message.id)}
+                    onClick={() =>
+                      message.clientMessageId &&
+                      retryMessage(message.conversationId, message.clientMessageId)
+                    }
                   >
                     Failed · Retry
                   </button>
@@ -330,9 +333,7 @@ export function MessageBubble({
             <Reply className="h-3 w-3" />
           </Button>
           <div className="flex h-6 w-6 items-center justify-center [&_button]:p-1">
-            <EmojiPickerButton
-              onEmojiSelect={(emoji) => addReaction(message.id, emoji)}
-            />
+            <EmojiPickerButton onEmojiSelect={handleReaction} />
           </div>
           {isOwn && (
             <DropdownMenu>
@@ -354,24 +355,26 @@ export function MessageBubble({
               <DropdownMenuContent>
                 <DropdownMenuItem
                   className="text-red-500 text-xs"
-                  onClick={() =>
+                  onClick={() => {
+                    if (!message.id) return;
                     deleteMessage.mutate({
                       messageId: message.id,
                       forEveryone: true,
                       conversationId: message.conversationId,
-                    })
-                  }
+                    });
+                  }}
                 >
                   <Trash2 className="text-red-500" scale={0.5} />
                   Delete
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={() =>
+                  onClick={() => {
+                    if (!message.id) return;
                     onStartEdit({
                       content: message.content,
                       messageId: message.id,
-                    })
-                  }
+                    });
+                  }}
                   className="text-xs"
                 >
                   <Pencil /> Edit

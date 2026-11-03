@@ -1,9 +1,22 @@
+import type { PageMeta } from "@echo/shared";
 import {
   ApiConversation,
   ApiMessage,
   ChatMessage,
   Conversation,
+  ConversationsPage,
 } from "@/types/chat";
+
+/** Shared by the client hook and the SSR prefetch — one mapping, no drift. */
+export function mapConversationsPage(api: {
+  conversations: ApiConversation[];
+  pagination: PageMeta;
+}): ConversationsPage {
+  return {
+    conversations: api.conversations.map(mapConversation),
+    pagination: api.pagination,
+  };
+}
 
 export function mapConversation(api: ApiConversation): Conversation {
   return {

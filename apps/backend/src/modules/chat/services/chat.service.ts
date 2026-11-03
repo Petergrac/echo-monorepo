@@ -152,10 +152,15 @@ export class ChatService {
         .take(limit)
         .getManyAndCount();
 
+      const dtos: ConversationResponseDto[] = plainToInstance(
+        ConversationResponseDto,
+        conversations,
+        { excludeExtraneousValues: true },
+      );
+      dtos.forEach((dto) => this.applyViewerUnreadCount(dto, userId));
+
       return {
-        conversations: plainToInstance(ConversationResponseDto, conversations, {
-          excludeExtraneousValues: true,
-        }),
+        conversations: dtos,
         pagination: buildPageMeta({ page, limit, total }),
       };
     } catch (error) {
@@ -194,9 +199,24 @@ export class ChatService {
       throw new NotFoundException('Conversation not found or access denied');
     }
 
-    return plainToInstance(ConversationResponseDto, conversation, {
-      excludeExtraneousValues: true,
-    });
+    const dto: ConversationResponseDto = plainToInstance(
+      ConversationResponseDto,
+      conversation,
+      { excludeExtraneousValues: true },
+    );
+    this.applyViewerUnreadCount(dto, userId);
+    return dto;
+  }
+
+  //* Unread is per-viewer: the real counter is the participant row for whoever asks,
+  //* not any conversation-level column.
+  private applyViewerUnreadCount(
+    dto: ConversationResponseDto,
+    userId: string,
+  ): void {
+    dto.unreadCount =
+      dto.participants.find((participant) => participant.userId === userId)
+        ?.unreadCount ?? 0;
   }
 
   //TODO ==================== UPDATE CONVERSATION ====================

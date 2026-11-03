@@ -1,9 +1,9 @@
 import { useChatStore } from "@/stores/chat-store";
-import { useEffect, useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useConversations, useSendMessage } from "./api/chat";
-import { ChatMessage, ChatType, Conversation } from "@/types/chat";
+import { ApiMessage, ChatMessage, ChatType, Conversation } from "@/types/chat";
 import { useCurrentUser } from "@/stores/useStore";
-import { mapConversation } from "@/lib/mapper";
+import { mapMessage } from "@/lib/mapper";
 import { toast } from "sonner";
 import { isAxiosError } from "axios";
 import {
@@ -13,14 +13,13 @@ import {
   applyMessagesRead,
 } from "@/lib/chat/messages-cache";
 import { registerSendController, clearSendController } from "@/lib/chat/send-controllers";
+import { createUuid } from "@/lib/uuid";
 
 export const useChat = () => {
   const {
     isConnected,
-    conversations,
     activeConversation,
     typingUsers,
-    setConversations,
     setActiveConversation,
     joinConversation,
     leaveConversation,
@@ -40,12 +39,8 @@ export const useChat = () => {
   const typingTimeoutRef = useRef<NodeJS.Timeout>(null);
   const [isTyping, setIsTyping] = useState(false);
 
-  //* Sync conversations from API
-  useEffect(() => {
-    if (conversationsData?.conversations) {
-      setConversations(conversationsData.conversations.map(mapConversation));
-    }
-  }, [conversationsData, setConversations]);
+  //* The query cache is the only copy — socket events patch it in place.
+  const conversations = conversationsData?.conversations ?? [];
 
   //* Get typing users for current conversation
   const getTypingUsers = (conversationId: string) => {
@@ -74,9 +69,11 @@ export const useChat = () => {
   const markVisibleMessagesRead = useCallback(
     (conversationId: string, visibleMessages: ChatMessage[]) => {
       if (!user) return;
-      const unreadIds = visibleMessages
-        .filter((msg) => msg.sender.id !== user.id && !msg.readBy?.includes(user.id))
-        .map((msg) => msg.id);
+      const unreadIds = visibleMessages.flatMap((msg) =>
+        msg.id && msg.sender.id !== user.id && !msg.readBy?.includes(user.id)
+          ? [msg.id]
+          : [],
+      );
       if (unreadIds.length > 0) {
         markMessagesReadSocket(conversationId, unreadIds);
         //* The server's `messages_read` broadcast is sent with `socket.to(...)`,
@@ -106,14 +103,14 @@ export const useChat = () => {
         const conversationId = activeConversation.id;
         //* Idempotency key — also lets the server echo (`new_message`) reconcile
         //* this optimistic bubble instead of leaving a duplicate.
-        const clientMessageId = crypto.randomUUID();
+        const clientMessageId = createUuid();
         //* Local object URL so the bubble (with a WhatsApp-style upload-progress
         //* ring on the thumbnail) shows immediately, instead of nothing being
         //* visible between "100% uploaded" and the message actually persisting.
         const objectUrl = URL.createObjectURL(file);
 
         upsertMessage(conversationId, {
-          id: clientMessageId,
+          id: null,
           clientMessageId,
           content,
           type,
@@ -142,11 +139,11 @@ export const useChat = () => {
         registerSendController(clientMessageId, controller);
 
         try {
-          await sendMessageApi({
+          const saved = await sendMessageApi({
             conversationId,
             content,
             type,
-            replyToId: replyTo?.id,
+            replyToId: replyTo?.id ?? undefined,
             file,
             clientMessageId,
             signal: controller.signal,
@@ -155,6 +152,9 @@ export const useChat = () => {
                 uploadProgress: percent,
               }),
           });
+          //* The POST response is the only reconciliation the media path gets when
+          //* the socket echo doesn't arrive; it matches on `clientMessageId`.
+          upsertMessage(conversationId, mapMessage(saved as ApiMessage));
         } catch (error) {
           if (controller.signal.aborted) {
             removeMessage(conversationId, clientMessageId);

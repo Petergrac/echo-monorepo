@@ -16,7 +16,7 @@ import {
 } from "@/lib/websocket/chat-socket";
 import { toast } from "sonner";
 import { ChatMessage, ChatType, Conversation } from "@/types/chat";
-import type { MessageType } from "@echo/shared";
+import type { MessageDto, MessageType } from "@echo/shared";
 import { mapMessage } from "@/lib/mapper";
 import {
   MESSAGE_SOUND,
@@ -33,6 +33,13 @@ import {
   applyMessagesRead,
   applyMessageDeleted,
 } from "@/lib/chat/messages-cache";
+import {
+  applyLiveMessage,
+  applyEditedMessage,
+  incrementUnread,
+  setUnreadCount,
+} from "@/lib/chat/conversations-cache";
+import { createUuid } from "@/lib/uuid";
 
 export interface UserTyping {
   userId: string;
@@ -45,7 +52,6 @@ interface ChatState {
   //* State
   socket: Socket | null;
   isConnected: boolean;
-  conversations: Conversation[];
   activeConversation: Conversation | null;
   //* Message data itself lives only in the TanStack Query cache (see
   //* lib/chat/messages-cache.ts) — this store no longer keeps a parallel copy.
@@ -57,8 +63,6 @@ interface ChatState {
   disconnectSocket: () => void;
 
   //* Conversation actions
-  setConversations: (conversations: Conversation[]) => void;
-  addOrUpdateConversation: (conversation: Conversation) => void;
   setActiveConversation: (conversation: Conversation | null) => void;
   joinConversation: (conversationId: string) => void;
   leaveConversation: (conversationId: string) => void;
@@ -97,7 +101,8 @@ interface ChatState {
   markMessagesRead: (conversationId: string, messageIds: string[]) => void;
 }
 
-/** Emits send_message and awaits its ack, marking the optimistic message failed on error/timeout. */
+/** Emits send_message and awaits its ack, adopting the server id on success and
+ *  marking the optimistic message failed on error/timeout. */
 async function performSend(
   conversationId: string,
   clientMessageId: string,
@@ -117,9 +122,16 @@ async function performSend(
         isError: true,
         isSending: false,
       });
+      return;
     }
-    //* On success the sender's own socket also receives the `new_message` echo
-    //* (it's a room member), which reconciles the optimistic entry by clientMessageId.
+    //* Adopt the server id even if the room echo already did — a missed echo
+    //* otherwise leaves the optimistic UUID as `id` for react/delete/edit.
+    patchMessage(conversationId, clientMessageId, {
+      id: ack.id,
+      clientMessageId: ack.clientMessageId ?? clientMessageId,
+      isSending: false,
+      isError: false,
+    });
   } catch {
     patchMessage(conversationId, clientMessageId, {
       isError: true,
@@ -132,7 +144,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
   //* Initial state
   socket: null,
   isConnected: false,
-  conversations: [],
   activeConversation: null,
   typingUsers: new Map(),
   onlineUsers: new Set(),
@@ -198,43 +209,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
         return;
       }
       const conversationId = data.conversationId;
+      const isActive = get().activeConversation?.id === conversationId;
 
-      //* Update conversation last message
-      const conversations = get().conversations;
-      const conversationIndex = conversations.findIndex(
-        (c) => c.id === conversationId,
-      );
+      //* Conversation previews live in the query cache now — no Zustand mirror
+      //* for a background refetch to overwrite with stale data.
+      applyLiveMessage(conversationId, chatMessage);
 
-      if (conversationIndex > -1) {
-        set(
-          produce((state: ChatState) => {
-            state.conversations[conversationIndex].lastMessage = chatMessage;
-            state.conversations[conversationIndex].lastMessageAt =
-              chatMessage.createdAt;
-
-            //* If not active conversation, increment unread count
-            if (state.activeConversation?.id !== conversationId) {
-              state.conversations[conversationIndex].unreadCount += 1;
-            }
-
-            //* Sort conversations by last message
-            state.conversations.sort(
-              (a, b) =>
-                new Date(b.lastMessageAt).getTime() -
-                new Date(a.lastMessageAt).getTime(),
-            );
-          }),
-        );
-      }
+      //* The room includes the sender's other sockets and the server never counts
+      //* a sender as unread, so own messages must not bump the badge or notify.
+      const currentUser = useAuthStore.getState().user;
+      const isOwn = !!currentUser && chatMessage.sender.id === currentUser.id;
+      if (!isActive && !isOwn) incrementUnread(conversationId);
 
       //* Already viewing this conversation — mark the live message read right
       //* away instead of leaving it to accumulate until the user re-opens it.
-      const currentUser = useAuthStore.getState().user;
-      if (
-        get().activeConversation?.id === conversationId &&
-        currentUser &&
-        chatMessage.sender.id !== currentUser.id
-      ) {
+      if (isActive && chatMessage.id && currentUser && !isOwn) {
         markMessagesAsReadSocket(conversationId, [chatMessage.id]);
         //* Server's `messages_read` broadcast excludes the sender's own socket
         //* (see the identical note in useChat's markVisibleMessagesRead) — apply
@@ -244,7 +233,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
 
       //* Show notification if not in active conversation
-      if (get().activeConversation?.id !== conversationId) {
+      if (!isActive && !isOwn) {
         const { soundEnabled, vibrationEnabled } = useWebSocketStore.getState();
         playNotificationFeedback(
           MESSAGE_SOUND,
@@ -263,26 +252,41 @@ export const useChatStore = create<ChatState>((set, get) => ({
       "message_notification",
       (data: {
         conversationId: string;
-        message: ChatMessage;
+        /** Wire shape (`MessageDto`), not the mapped `ChatMessage`. */
+        message: MessageDto;
         unreadCount: number;
       }) => {
-        set(
-          produce((state: ChatState) => {
-            const index = state.conversations.findIndex(
-              (c) => c.id === data.conversationId,
-            );
-            if (index > -1) {
-              state.conversations[index].unreadCount = data.unreadCount;
-            }
-          }),
-        );
-        //* This is the event for a message in a conversation the user is NOT
-        //* currently viewing — i.e. the one that arrives while they are on
-        //* /feed, /explore, anywhere. It used to toast silently: sound and
-        //* vibration lived only in `new_message`, which requires the socket to
-        //* already be in that conversation's room. `new_notification` (the bell
-        //* event) skips audio for MESSAGE to avoid a double sound, so this is
-        //* the only place feedback can come from here.
+        //* Also sent when the timeline is open but the room join never landed
+        //* (cold-load race, reconnect) — reconcile, don't just bump the badge.
+        let chatMessage: ChatMessage | null = null;
+        try {
+          chatMessage = mapMessage(data.message);
+          upsertMessage(data.conversationId, chatMessage);
+        } catch (error) {
+          console.error("Failed to apply message_notification:", error, data);
+        }
+
+        const isActive = get().activeConversation?.id === data.conversationId;
+
+        //* The list preview used to move only on `new_message`.
+        if (chatMessage) applyLiveMessage(data.conversationId, chatMessage);
+        //* Viewing it means read — the server's count predates our mark_read.
+        setUnreadCount(data.conversationId, isActive ? 0 : data.unreadCount);
+
+        if (chatMessage?.id && isActive) {
+          const currentUser = useAuthStore.getState().user;
+          if (currentUser && chatMessage.sender.id !== currentUser.id) {
+            markMessagesAsReadSocket(data.conversationId, [chatMessage.id]);
+            applyMessagesRead(data.conversationId, currentUser.id, [
+              chatMessage.id,
+            ]);
+          }
+          //* Already on screen — no toast, no sound (matches `new_message`).
+          return;
+        }
+
+        //* The only feedback source for messages outside the room — the bell's
+        //* `new_notification` handler deliberately skips audio for MESSAGE.
         const { soundEnabled, vibrationEnabled } = useWebSocketStore.getState();
         playNotificationFeedback(
           MESSAGE_SOUND,
@@ -330,27 +334,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     socket.on("message_edited", (data) => {
       const edited = mapMessage(data.message);
       upsertMessage(data.conversationId, edited);
-
-      //* Keep the conversation-list preview in sync if the edited message is
-      //* the last one shown there — otherwise it only catches up on refetch.
-      const conversations = get().conversations;
-      const conversationIndex = conversations.findIndex(
-        (c) => c.id === data.conversationId,
-      );
-      if (
-        conversationIndex > -1 &&
-        conversations[conversationIndex].lastMessage?.id === edited.id
-      ) {
-        set(
-          produce((state: ChatState) => {
-            state.conversations[conversationIndex].lastMessage = edited;
-          }),
-        );
-      }
-    });
-
-    socket.on("conversation_updated", (conversation) => {
-      get().addOrUpdateConversation(conversation);
+      //* Keeps the list preview in sync when the edited message is the last one.
+      applyEditedMessage(data.conversationId, edited);
     });
 
     socket.on("error", (error) => {
@@ -376,48 +361,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   //* Conversation actions
-  setConversations: (conversations) => {
-    set({ conversations });
-  },
-
-  addOrUpdateConversation: (conversation) => {
-    set(
-      produce((state: ChatState) => {
-        const index = state.conversations.findIndex(
-          (c) => c.id === conversation.id,
-        );
-        if (index > -1) {
-          state.conversations[index] = conversation;
-        } else {
-          state.conversations.unshift(conversation);
-        }
-
-        //* Sort by last message
-        state.conversations.sort(
-          (a, b) =>
-            new Date(b.lastMessageAt).getTime() -
-            new Date(a.lastMessageAt).getTime(),
-        );
-      }),
-    );
-  },
-
   setActiveConversation: (conversation) => {
     set({ activeConversation: conversation });
-
-    //* Clear unread count for this conversation
-    if (conversation) {
-      set(
-        produce((state: ChatState) => {
-          const convIndex = state.conversations.findIndex(
-            (c) => c.id === conversation.id,
-          );
-          if (convIndex > -1) {
-            state.conversations[convIndex].unreadCount = 0;
-          }
-        }),
-      );
-    }
+    //* Opening a conversation clears its badge in the cached list.
+    if (conversation) setUnreadCount(conversation.id, 0);
   },
 
   joinConversation: (conversationId) => {
@@ -503,11 +450,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     replyTo,
   ) => {
     //* Idempotency key — reused on retry so a duplicate send never creates two messages.
-    const clientMessageId = crypto.randomUUID();
+    const clientMessageId = createUuid();
 
-    //* Optimistic update
+    //* Optimistic update — `id` stays null until the server ack supplies the real
+    //* one, so nothing can mistake a client key for a server message id.
     upsertMessage(conversationId, {
-      id: clientMessageId,
+      id: null,
       clientMessageId,
       content,
       type: type,
@@ -531,7 +479,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       clientMessageId,
       content,
       type,
-      replyTo?.id,
+      replyTo?.id ?? undefined,
     );
   },
 
@@ -549,7 +497,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       message.clientMessageId,
       message.content,
       message.type,
-      message.replyTo?.id,
+      message.replyTo?.id ?? undefined,
     );
   },
 
