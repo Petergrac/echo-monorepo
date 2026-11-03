@@ -3,7 +3,7 @@ import api from "@/lib/api/axios";
 import { PostReply } from "@/types/reply";
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import ReplyCompose from "./ReplyCompose";
 import { Edit2, MoreVertical, Trash2 } from "lucide-react";
 import { useCurrentUser } from "@/stores/useStore";
@@ -38,9 +38,29 @@ export default function ReplyItem({
   const queryClient = useQueryClient();
   const user = useCurrentUser();
 
-  const replyRef = useClickOutside(() => {
-    if (replyInput) setReplyInput(false);
-  });
+  //* One exit path, so a cancelled edit can't leave `isPatching` set for the next reply.
+  const closeCompose = useCallback(() => {
+    setReplyInput(false);
+    setIsPatching(false);
+    setValue("");
+    setMedia(null);
+  }, []);
+
+  const openCompose = useCallback(
+    (patching: boolean) => {
+      setIsPatching(patching);
+      setValue(patching ? reply.content : "");
+      setMedia(null);
+      setReplyInput(true);
+    },
+    [reply.content],
+  );
+
+  const replyRef = useClickOutside(
+    useCallback(() => {
+      if (replyInput) closeCompose();
+    }, [replyInput, closeCompose]),
+  );
 
   //* 1. Paginated Nested Replies
   const {
@@ -93,10 +113,7 @@ export default function ReplyItem({
         queryKey: ["replies"],
       });
       toast.success(isPatching ? "Update success" : "Reply successful");
-      setValue("");
-      setMedia(null);
-      setReplyInput(false);
-      setIsPatching(false);
+      closeCompose();
     },
     onError: () => {
       toast.error("Failed, Try again");
@@ -151,11 +168,7 @@ export default function ReplyItem({
                     <p className="text-xs text-red-500">Delete</p>
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    onClick={() => {
-                      setReplyInput((f) => !f);
-                      setIsPatching(true);
-                      setValue(reply.content);
-                    }}
+                    onClick={() => openCompose(true)}
                     className="flex gap-2 items-center"
                   >
                     <Edit2 size={18} />
@@ -197,7 +210,11 @@ export default function ReplyItem({
           {/* Action Buttons */}
           <div className="flex gap-4 mt-2 text-xs font-semibold text-gray-500">
             <button
-              onClick={() => setReplyInput((f) => !f)}
+              onClick={() => {
+                //* Outside-mousedown already closed it, so a toggle would just reopen;
+                //* only ever open here, and leave an existing reply draft alone.
+                if (!replyInput || isPatching) openCompose(false);
+              }}
               disabled={depth >= 6}
               className="hover:underline"
             >
@@ -223,7 +240,7 @@ export default function ReplyItem({
                 value={value}
                 setValue={setValue}
                 setMedia={setMedia}
-                setReplyInput={setReplyInput}
+                onCancel={closeCompose}
                 placeholder="Comment this reply"
                 media={media}
                 handleSubmit={() => editMutation.mutate()}

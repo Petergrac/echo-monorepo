@@ -8,7 +8,7 @@ export interface ReplyComposeProps {
   value: string;
   setValue: Dispatch<SetStateAction<string>>;
   media: File | null;
-  setReplyInput?: Dispatch<SetStateAction<boolean>>;
+  onCancel?: () => void;
   placeholder?: string;
   setMedia: Dispatch<SetStateAction<File | null>>;
   handleSubmit: () => void;
@@ -18,7 +18,7 @@ const ReplyCompose = ({
   value,
   setValue,
   media,
-  setReplyInput,
+  onCancel,
   placeholder,
   setMedia,
   handleSubmit,
@@ -58,12 +58,14 @@ const ReplyCompose = ({
           {media && <p className="text-sm text-sky-400">image selected</p>}{" "}
         </label>
         <div className="flex gap-2 ">
-          <button
-            onClick={() => setReplyInput && setReplyInput(false)}
-            className="bg-gray-800 rounded-2xl transition-all duration-300 p-2 text-sm"
-          >
-            Cancel
-          </button>
+          {onCancel && (
+            <button
+              onClick={onCancel}
+              className="bg-gray-800 rounded-2xl transition-all duration-300 p-2 text-sm"
+            >
+              Cancel
+            </button>
+          )}
           <button
             type="submit"
             disabled={!value.trim() && !media}

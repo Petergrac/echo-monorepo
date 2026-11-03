@@ -15,7 +15,6 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 const PostDetailClient = ({ postId }: { postId: string }) => {
-  const [, setReplyInput] = useState(false);
   const [value, setValue] = useState("");
   const [media, setMedia] = useState<File | null>(null);
   const queryClient = useQueryClient();
@@ -105,7 +104,6 @@ const PostDetailClient = ({ postId }: { postId: string }) => {
         value={value}
         setValue={setValue}
         setMedia={setMedia}
-        setReplyInput={setReplyInput}
         placeholder="Comment this reply"
         media={media}
         handleSubmit={() => replyMutation.mutate()}
