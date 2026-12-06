@@ -26,12 +26,12 @@ const TagComponent = () => {
       <p className="text-center text-gray-400 text-sm  mt-20">
         Trending Hashtags
       </p>
-      <div className="my-3 flex items-center justify-center gap-4">
+      <div className="my-3 flex flex-wrap items-center justify-center gap-2 px-3">
         {trendingTags?.map((tag: TagType) => (
           <Link
             href={`/hashtag/${tag.tag}/`}
             key={tag.id}
-            className="text-sm hover:bg-[#0070ef] transition font-bold bg-sky-900 rounded-2xl px-4 text-sky-500"
+            className="max-w-full wrap-break-word text-center text-sm hover:bg-[#0070ef] transition font-bold bg-sky-900 rounded-2xl px-4 text-sky-500"
           >
             #{tag.tag}
           </Link>

@@ -125,20 +125,20 @@ function SearchResults() {
           </form>
           {/* Search Stats */}
           {searchResults && !isLoading && (
-            <div className="flex items-center justify-between text-sm text-muted-foreground">
-              <div>
+            <div className="flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 wrap-anywhere">
                 Found{" "}
                 <span className="font-semibold">{searchResults.total}</span>{" "}
                 results for &quot;{query}&quot;
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-2">
                 <Select
                   value={filters.sortBy}
                   onValueChange={(value: string) =>
                     handleFilterChange("sortBy", value)
                   }
                 >
-                  <SelectTrigger className="w-[180px]">
+                  <SelectTrigger className="w-40 sm:w-45">
                     <ArrowUpDown className="h-4 w-4 mr-2" />
                     <SelectValue placeholder="Sort by" />
                   </SelectTrigger>
@@ -154,7 +154,7 @@ function SearchResults() {
                     handleFilterChange("timeframe", value)
                   }
                 >
-                  <SelectTrigger className="w-[180px]">
+                  <SelectTrigger className="w-40 sm:w-45">
                     <Calendar className="h-4 w-4 mr-2" />
                     <SelectValue placeholder="Timeframe" />
                   </SelectTrigger>
@@ -424,7 +424,7 @@ function PostCard({ post }: { post: any }) {
               <User className="h-5 w-5 text-primary" />
             )}
           </div>
-          <div className="flex-1 space-y-2">
+          <div className="flex-1 space-y-2 min-w-0">
             <div className="flex items-center space-x-2">
               <span className="font-semibold">
                 {post.author.firstName} {post.author.lastName}
@@ -433,7 +433,7 @@ function PostCard({ post }: { post: any }) {
                 @{post.author.username}
               </span>
             </div>
-            <p className="text-sm">{post.content}</p>
+            <p className="text-sm wrap-break-word">{post.content}</p>
             <div className="flex items-center gap-4 text-sm text-muted-foreground">
               <span>{new Date(post.createdAt).toLocaleDateString()}</span>
               <span>·</span>
@@ -459,14 +459,16 @@ function HashtagCard({
   };
 }) {
   return (
-    <Card className="hover:shadow-md transition-shadow">
+    <Card className="hover:shadow-md transition-shadow max-w-full min-w-0">
       <CardContent className="p-4">
         <Link
           href={`/hashtag/${hashtag.tag}`}
-          className="flex items-center justify-between"
+          className="flex items-center justify-between gap-2 min-w-0"
         >
-          <div>
-            <h3 className="font-semibold text-lg">#{hashtag.tag}</h3>
+          <div className="min-w-0">
+            <h3 className="font-semibold text-lg wrap-anywhere">
+              #{hashtag.tag}
+            </h3>
             <div className="flex items-center gap-4 text-sm text-muted-foreground mt-1">
               <span>{hashtag.postCount} posts</span>
               <span>·</span>

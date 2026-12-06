@@ -214,10 +214,12 @@ const SearchItem = ({
 }) => (
   <div className="flex items-center gap-4 px-4 py-3 hover:bg-accent cursor-pointer transition-colors">
     <div className="text-muted-foreground">{icon}</div>
-    <div className="flex flex-col flex-1">
-      <span className="font-semibold text-sm">{label}</span>
+    <div className="flex flex-col flex-1 min-w-0">
+      <span className="font-semibold text-sm wrap-break-word">{label}</span>
       {subLabel && (
-        <span className="text-xs text-muted-foreground">{subLabel}</span>
+        <span className="text-xs text-muted-foreground wrap-break-word">
+          {subLabel}
+        </span>
       )}
     </div>
   </div>

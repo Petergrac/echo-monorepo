@@ -67,7 +67,7 @@ export default function PostContent({
 
   return (
     <div className="mb-3">
-      <p className=" whitespace-pre-wrap wrap-break-words">
+      <p className="whitespace-pre-wrap wrap-break-word">
         {parseContent(displayContent)}
       </p>
 
