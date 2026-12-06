@@ -8,6 +8,7 @@ import { startTransition, useOptimistic, useState } from "react";
 import { toast } from "sonner";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/api/axios";
+import { normalizeUsername, profilePath } from "@/lib/routes";
 
 const FollowCard = ({
   user,
@@ -19,7 +20,8 @@ const FollowCard = ({
   const router = useRouter();
   const [showCard, setShowCard] = useState(false);
 
-  const { username } = useParams() as { username: string };
+  const { username: segment } = useParams() as { username: string };
+  const username = normalizeUsername(segment);
   const queryClient = useQueryClient();
 
   //* Update UI optimistically
@@ -76,13 +78,13 @@ const FollowCard = ({
           className="rounded-full cursor-pointer"
           width={50}
           height={50}
-          onClick={() => router.push(`/${user.username}`)}
+          onClick={() => router.push(profilePath(user.username))}
         />
         <div className="">
           <div className="flex w-full items-center justify-between">
             <div className="flex items-start">
               <Link
-                href={`/${user.username}`}
+                href={profilePath(user.username)}
                 className="flex flex-col items-start"
               >
                 <p
@@ -113,7 +115,7 @@ const FollowCard = ({
           </div>
           {showCard && <FollowDropDown user={user} followType={followType} />}
           <p
-            onClick={() => router.push(`/${user.username}`)}
+            onClick={() => router.push(profilePath(user.username))}
             className="cursor-pointer"
           >
             {user.bio} Lorem ipsum dolor sit amet, consectetur adipisicing elit.

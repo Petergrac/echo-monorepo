@@ -4,6 +4,7 @@ import React from "react";
 import { useProfile } from "@/lib/hooks/useGeneralHook";
 import Profile from "./Profile";
 import ProfileLoader from "./ProfileLoader";
+import { profilePath } from "@/lib/routes";
 import { usePathname } from "next/navigation";
 
 interface Props {
@@ -14,7 +15,8 @@ interface Props {
 export default function ProfileClient({ username, children }: Props) {
   const { data: user,refetch, isLoading, isError, error } = useProfile(username);
   const pathName = usePathname();
-  const href = [`/${username}/followers`, `/${username}/following`];
+  const profileHref = profilePath(username);
+  const href = [`${profileHref}/followers`, `${profileHref}/following`];
   if (isLoading && href.includes(pathName)) return <ProfileLoader />;
 
   if (isError && error)

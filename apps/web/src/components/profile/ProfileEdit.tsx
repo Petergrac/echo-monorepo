@@ -17,6 +17,7 @@ import { UserType } from "@/types/user-type";
 import { toast } from "sonner";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/api/axios";
+import { profilePath } from "@/lib/routes";
 import { useRouter } from "next/navigation";
 import { useAuthActions } from "@/stores/useStore";
 
@@ -67,7 +68,7 @@ export default function EditProfileDialog({
         queryClient.invalidateQueries({ queryKey: ["user", oldUsername] });
         toast.success("Profile updated successfully");
         //* Redirect browser to new URL
-        router.push(`/${newUsername}`);
+        router.push(profilePath(newUsername));
       } else {
         //* Refresh user in the store too
         fetchCurrentUser(true);

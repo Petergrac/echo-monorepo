@@ -26,6 +26,7 @@ import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { useCurrentUser } from "@/stores/useStore";
 import { useState } from "react";
 import { useLogout } from "@/lib/hooks/useLogout";
+import { profilePath } from "@/lib/routes";
 import TweetComposerDialog from "../post/create-post/TweetComposerDialog";
 import { useUnreadCount } from "@/lib/hooks/useNotifications";
 import { useWebSocketStore } from "@/stores/websocket-store";
@@ -46,7 +47,11 @@ const LeftBar = () => {
     { href: "/notifications", icon: BellIcon, label: "Notifications" },
     { href: "/messages", icon: MessageSquareIcon, label: "Messages" },
     { href: "/bookmarks", icon: Bookmark, label: "Bookmarks" },
-    { href: `/${user?.username || ""}`, icon: User2, label: "Profile" },
+    {
+      href: user ? profilePath(user.username) : "/login",
+      icon: User2,
+      label: "Profile",
+    },
   ];
   return (
     <div className="max-w-[602px] h-screen flex flex-col justify-between sticky top-0 left-0 border-r border-border">
@@ -149,7 +154,9 @@ const LeftBar = () => {
           <DropdownMenuContent align="center" className="w-56 bg-black glow">
             <DropdownMenuItem asChild>
               <button
-                onClick={() => router.push(`/${user?.username}`)}
+                onClick={() =>
+                  router.push(user ? profilePath(user.username) : "/login")
+                }
                 className="w-full flex items-center gap-2 cursor-pointer"
               >
                 <User2 className="w-4 h-4" />

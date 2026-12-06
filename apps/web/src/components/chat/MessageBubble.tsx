@@ -17,6 +17,7 @@ import {
 } from "../ui/dropdown-menu";
 import { useDeleteMessage } from "@/lib/hooks/api/chat";
 import Link from "next/link";
+import { profilePath } from "@/lib/routes";
 import { AudioPlayer } from "./AudioPlayer";
 import type { EditMessageState } from "@echo/shared";
 import { useCurrentUser } from "@/stores/useStore";
@@ -110,7 +111,7 @@ export function MessageBubble({
       className={cn("flex gap-3 mb-4", isOwn ? "flex-row-reverse" : "flex-row")}
     >
       {showAvatar && !isOwn && (
-        <Link href={`/${message.sender.username}`}>
+        <Link href={profilePath(message.sender.username)}>
           <Avatar className="h-8 w-8">
             <AvatarImage src={message.sender.avatar} />
             <AvatarFallback>{message.sender.username.charAt(0)}</AvatarFallback>
@@ -125,7 +126,7 @@ export function MessageBubble({
       >
         {showAvatar && (
           <Link
-            href={`/${message.sender.username}`}
+            href={profilePath(message.sender.username)}
             className="text-xs text-muted-foreground mb-1"
           >
             {message.sender.username}

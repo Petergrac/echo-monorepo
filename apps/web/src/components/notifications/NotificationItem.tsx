@@ -11,6 +11,7 @@ import {
   TrashIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { profilePath } from "@/lib/routes";
 import { Notification } from "@/types/notification";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { formatDistanceToNow } from "date-fns";
@@ -72,7 +73,7 @@ export function NotificationItem({
     if (notification.postId) {
       router.push(`/posts/${notification.postId}`);
     } else if (notification.type === "FOLLOW") {
-      router.push(`/profile/${notification.actor.id}`);
+      router.push(profilePath(notification.actor.username));
     } else if (notification.type === "MESSAGE" && notification.conversationId) {
       router.push(`/messages/${notification.conversationId}`);
     }
@@ -98,7 +99,7 @@ export function NotificationItem({
       )}
     >
       {/* Actor Avatar */}
-      <Link href={`/${notification.actor.username}`}>
+      <Link href={profilePath(notification.actor.username)}>
         <Avatar className="h-10 w-10 shrink">
           <AvatarImage src={notification.actor.avatar} alt={actorName} />
           <AvatarFallback>{actorName.charAt(0).toUpperCase()}</AvatarFallback>

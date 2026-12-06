@@ -5,12 +5,14 @@ import FollowTabs from "@/components/shared/FollowTab";
 import InfiniteScrollTrigger from "@/components/shared/infiniteScrollTrigger";
 import api from "@/lib/api/axios";
 import { useUniversalInfiniteQuery } from "@/lib/hooks/useUniversalInfiniteQuery";
+import { normalizeUsername } from "@/lib/routes";
 import { FollowType, UserType } from "@/types/user-type";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 
 const UserFollowers = () => {
-  const { username } = useParams() as { username: string };
+  const { username: segment } = useParams() as { username: string };
+  const username = normalizeUsername(segment);
   const {
     data: user,
     isLoading: userLoading,

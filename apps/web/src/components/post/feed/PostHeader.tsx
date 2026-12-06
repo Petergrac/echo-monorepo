@@ -1,6 +1,7 @@
 "use client";
 
 import { Post } from "@/types/post";
+import { profilePath } from "@/lib/routes";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Globe, Users, Lock } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
@@ -35,7 +36,7 @@ export default function PostHeader({ post }: PostHeaderProps) {
   return (
     <div className="flex items-start justify-between z-0">
       <Link
-        href={`/${post.author.username}`}
+        href={profilePath(post.author.username)}
         className="flex items-start space-x-3 flex-1"
       >
         <Avatar className="h-10 w-10">

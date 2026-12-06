@@ -1,6 +1,7 @@
 "use client";
 import { Post } from "@/types/post";
 import { useUniversalInfiniteQuery } from "@/lib/hooks/useUniversalInfiniteQuery";
+import { normalizeUsername, profilePath } from "@/lib/routes";
 import InfiniteScrollTrigger from "@/components/shared/infiniteScrollTrigger";
 import { toast } from "sonner";
 import PostDetailLoader from "@/components/post/post-detail/PostDetailLoader";
@@ -11,13 +12,14 @@ import { useEffect } from "react";
 
 export default function UserRePosts() {
   //* 1. Use the Universal Hook
-  const { username } = useParams() as { username: string };
+  const { username: segment } = useParams() as { username: string };
+  const username = normalizeUsername(segment);
   const router = useRouter();
   const user = useCurrentUser();
   useEffect(() => {
     if (!user) return;
     if (user.username !== username) {
-      router.replace(`/${username}`);
+      router.replace(profilePath(username));
     }
   }, [user, username, router]);
   const {

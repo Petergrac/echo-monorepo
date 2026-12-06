@@ -1,5 +1,6 @@
 import { QueryClient, dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { prefetchUniversalInfiniteQuery } from "@/lib/server/prefetch";
+import { normalizeUsername } from "@/lib/routes";
 import { Post } from "@/types/post";
 import UserPostsClient from "./UserPostsClient";
 
@@ -9,13 +10,14 @@ interface UserProfilePageProps {
 
 export default async function UserProfilePage({ params }: UserProfilePageProps) {
   const { username } = await params;
+  const name = normalizeUsername(username);
   const queryClient = new QueryClient();
 
   try {
     await prefetchUniversalInfiniteQuery<Post>(
       queryClient,
-      ["posts", username],
-      `/posts/user/${username}`,
+      ["posts", name],
+      `/posts/user/${name}`,
       20,
       "cursor",
     );
@@ -25,7 +27,7 @@ export default async function UserProfilePage({ params }: UserProfilePageProps) 
 
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
-      <UserPostsClient username={username} />
+      <UserPostsClient username={name} />
     </HydrationBoundary>
   );
 }

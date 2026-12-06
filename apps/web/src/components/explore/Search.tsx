@@ -10,6 +10,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import api from "@/lib/api/axios";
+import { profilePath } from "@/lib/routes";
 import { UserType } from "@/types/user-type";
 import { Post } from "@/types/post";
 
@@ -133,7 +134,7 @@ const TwitterSearch = () => {
                 {suggestions.users?.map((user) => (
                   <div
                     key={user.id}
-                    onClick={() => navigate(`/${user.username}`)}
+                    onClick={() => navigate(profilePath(user.username))}
                     className="flex items-center gap-3 px-4 py-3 hover:bg-accent cursor-pointer"
                   >
                     <Avatar className="size-10">

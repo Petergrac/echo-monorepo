@@ -1,5 +1,6 @@
 "use client";
 import api from "@/lib/api/axios";
+import { profilePath } from "@/lib/routes";
 import { PostReply } from "@/types/reply";
 import Image from "next/image";
 import Link from "next/link";
@@ -129,7 +130,7 @@ export default function ReplyItem({
       <div className="flex gap-3 py-3">
         {/* Avatar/Vertical Line Area */}
         <Link
-          href={`/${reply.author.username}`}
+          href={profilePath(reply.author.username)}
           className="flex flex-col items-center"
         >
           <Image
@@ -146,7 +147,7 @@ export default function ReplyItem({
         <div className="flex-1">
           <div className="flex gap-2">
             <Link
-              href={`/users/${reply.author.username}`}
+              href={profilePath(reply.author.username)}
               className="flex items-center gap-2 text-sm"
             >
               <span className="font-bold">{reply.author.username}</span>

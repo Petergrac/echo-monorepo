@@ -9,6 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import api from "@/lib/api/axios";
+import { normalizeUsername, profilePath } from "@/lib/routes";
 import { FollowType } from "@/types/user-type";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Image from "next/image";
@@ -30,7 +31,8 @@ export default function FollowDropDown({
   followType: "followers" | "following";
 }) {
   const router = useRouter();
-  const { username } = useParams() as { username: string };
+  const { username: segment } = useParams() as { username: string };
+  const username = normalizeUsername(segment);
   const queryClient = useQueryClient();
   //* Mutate follow
   const mutation = useMutation({
@@ -80,7 +82,7 @@ export default function FollowDropDown({
             className="rounded-full cursor-pointer"
             width={50}
             height={50}
-            onClick={() => router.push(`/${user.username}`)}
+            onClick={() => router.push(profilePath(user.username))}
           />
         </CardTitle>
         <CardAction>
@@ -113,20 +115,20 @@ export default function FollowDropDown({
       <CardContent>
         <div className="flex flex-col items-start justify-start cursor-pointer">
           <Link
-            href={`/${user.username}`}
+            href={profilePath(user.username)}
             className="font-bold hover:underline"
           >
             {user.firstName}
           </Link>
           <Link
-            href={`/${user.username}`}
+            href={profilePath(user.username)}
             className="text-gray-400 text-sm hover:underline"
           >
             @{user.username}
           </Link>
           <p
             className="text-sm"
-            onClick={() => router.push(`/${user.username}`)}
+            onClick={() => router.push(profilePath(user.username))}
           >
             {user.bio} Lorem ipsum dolor sit amet consectetur adipisicing elit.
             Voluptate quidem, autem ullam officiis ipsum ipsa voluptatibus
@@ -135,14 +137,14 @@ export default function FollowDropDown({
         </div>
       </CardContent>
       <CardFooter className="flex text-sm justify-start gap-6">
-        <Link className="hover:underline" href={`/${user.username}`}>
+        <Link className="hover:underline" href={profilePath(user.username)}>
           {user.followingCount}{" "}
           <span className=" text-gray-500">
             Following
             {Number(user.followingCount) > 0 ? "s" : ""}
           </span>
         </Link>
-        <Link className="hover:underline" href={`/${user.username}`}>
+        <Link className="hover:underline" href={profilePath(user.username)}>
           {user.followersCount}{" "}
           <span className="text-sm text-gray-400">
             Follower

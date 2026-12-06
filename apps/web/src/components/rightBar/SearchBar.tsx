@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { Search, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useSearchSuggestions } from "@/lib/hooks/useSearch";
+import { profilePath } from "@/lib/routes";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -57,7 +58,7 @@ export const SearchBar = () => {
 
     switch (type) {
       case "user":
-        router.push(`/@${value.replace("@", "")}`);
+        router.push(profilePath(value));
         break;
       case "hashtag":
         router.push(`/hashtag/${value.replace("#", "")}`);

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar";
+import { profilePath } from "@/lib/routes";
 import { useCurrentUser } from "@/stores/useStore";
 
 interface UserAvatarProps {
@@ -13,7 +14,10 @@ const UserAvatar = ({ className }: UserAvatarProps) => {
   const user = useCurrentUser();
 
   return (
-    <Link href={`/${user?.username}`} className={className}>
+    <Link
+      href={user ? profilePath(user.username) : "/login"}
+      className={className}
+    >
       <Avatar>
         <AvatarImage src={user?.avatar || `https://github.com/shadcn.png`} />
         <AvatarFallback>

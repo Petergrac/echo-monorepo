@@ -1,5 +1,9 @@
 # Deploying Echo to AWS + Vercel
 
+> For the full mental model — request paths, cookie flow, WebSocket ticket flow,
+> and what to re-check for another app — see
+> [../VERCEL_AWS_WIRING.md](../VERCEL_AWS_WIRING.md).
+
 Two halves:
 
 | Piece | Where it runs | Why |

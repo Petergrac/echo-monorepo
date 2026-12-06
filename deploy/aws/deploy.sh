@@ -9,6 +9,7 @@
 # deploy/aws/.env exists, and jq is installed.
 set -euo pipefail
 
+# Retrieve the root dir no matter where you run  the script
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -16,10 +17,12 @@ REGION="${AWS_REGION:-af-south-1}"
 TAG="${1:-$(git rev-parse --short HEAD)}"
 REPO_NAME="echo-backend"
 
+# Check if each tool is installed
 for bin in aws docker jq terraform; do
   command -v "$bin" >/dev/null || { echo "missing required tool: $bin" >&2; exit 1; }
 done
 
+# Check the .env file exist
 if [[ ! -f deploy/aws/.env ]]; then
   echo "deploy/aws/.env is missing — copy deploy/aws/.env.example and fill it in." >&2
   exit 1
@@ -40,7 +43,7 @@ docker buildx build \
   -t "$IMAGE" \
   --push \
   .
-
+# Retrieve the instance id by running terraform in the infra folder
 INSTANCE_ID="${INSTANCE_ID:-$(terraform -chdir=infra output -raw instance_id)}"
 
 echo "==> Deploying to instance ${INSTANCE_ID} over SSM"
@@ -50,11 +53,15 @@ echo "==> Deploying to instance ${INSTANCE_ID} over SSM"
 # from Terraform state here, so it never has to be copied by hand.
 ENV_TMP="$(mktemp)"
 grep -v '^ORIGIN_VERIFY_SECRET=' deploy/aws/.env >"$ENV_TMP" || true
+
+# Verify the origin secret from terraform and apply it to the temp file
 if ORIGIN_SECRET="$(terraform -chdir=infra output -raw origin_verify_secret 2>/dev/null)"; then
   printf 'ORIGIN_VERIFY_SECRET=%s\n' "$ORIGIN_SECRET" >>"$ENV_TMP"
 else
   echo "warning: no origin_verify_secret in Terraform state — the origin check will be skipped" >&2
 fi
+
+# Turn the entire file content into one line of plain safe characters
 ENV_B64="$(base64 -w0 <"$ENV_TMP")"
 rm -f "$ENV_TMP"
 COMPOSE_B64="$(base64 -w0 < deploy/aws/compose.yml)"
@@ -75,11 +82,13 @@ BACKEND_IMAGE=${IMAGE} docker compose up -d --remove-orphans --force-recreate ba
 docker image prune -f
 SCRIPT
 )
-
+# Registers the cleanup, this runs when script ends however it ends.
 PARAMS_FILE="$(mktemp)"
 trap 'rm -f "$PARAMS_FILE"' EXIT
+# jq designs the script to JSON since aws ssm wants json not plain text
 jq -n --arg script "$REMOTE_SCRIPT" '{commands: [$script]}' >"$PARAMS_FILE"
 
+# Send the command to aws
 COMMAND_ID="$(aws ssm send-command \
   --region "$REGION" \
   --instance-ids "$INSTANCE_ID" \
@@ -90,6 +99,8 @@ COMMAND_ID="$(aws ssm send-command \
   --output text)"
 
 echo "==> SSM command ${COMMAND_ID} — waiting for it to finish"
+
+# Wait for the result
 for _ in $(seq 1 60); do
   STATUS="$(aws ssm get-command-invocation \
     --region "$REGION" \

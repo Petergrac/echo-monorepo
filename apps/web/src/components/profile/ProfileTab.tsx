@@ -1,6 +1,7 @@
 "use client";
 
 import { useCurrentUser } from "@/stores/useStore";
+import { profilePath } from "@/lib/routes";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -20,7 +21,7 @@ const ProfileTabs = ({ username }: { username: string }) => {
   return (
     <div className="flex border-b border-gray-800 mt-2">
       {tabs.map((tab) => {
-        const fullHref = `/${username}${tab.href}`;
+        const fullHref = `${profilePath(username)}${tab.href}`;
         const isActive = pathname === fullHref;
 
         return (

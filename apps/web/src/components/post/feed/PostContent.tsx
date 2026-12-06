@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { profilePath } from "@/lib/routes";
 
 interface PostContentProps {
   content: string;
@@ -33,7 +34,7 @@ export default function PostContent({
         return (
           <Link
             key={index}
-            href={`/${username}`}
+            href={profilePath(username)}
             className="text-sky-500 hover:underline font-medium"
             onClick={(e) => e.stopPropagation()}
           >

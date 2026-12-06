@@ -1,6 +1,5 @@
 {
   "name": "echo-app",
-  "private": true,
   "packageManager": "pnpm@10.30.3",
   "engines": {
     "node": ">=20"

@@ -2,6 +2,7 @@
 import { TrendingUp, MoreHorizontal} from "lucide-react"
 import { useRouter } from "next/navigation";
 import { useTrendingSearches } from "@/lib/hooks/useSearch";
+import { profilePath } from "@/lib/routes";
 
 export const TrendingList = () => {
   const { data: trendingSearches, isLoading } = useTrendingSearches(3);
@@ -12,7 +13,7 @@ export const TrendingList = () => {
     if (query.startsWith("#")) {
       router.push(`/hashtag/${query.replace("#", "")}`);
     } else if (query.startsWith("@")) {
-      router.push(`/@${query.replace("@", "")}`);
+      router.push(profilePath(query));
     } else {
       router.push(`/search?q=${encodeURIComponent(query)}`);
     }

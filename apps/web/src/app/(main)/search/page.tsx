@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/select";
 import Image from "next/image";
 import Link from "next/link";
+import { profilePath } from "@/lib/routes";
 import BackBar from "@/components/post/post-detail/Back-Bar";
 
 import { Suspense } from "react";
@@ -372,7 +373,7 @@ function UserCard({ user }: { user: any }) {
     <Card className="hover:shadow-md cursor-pointer transition-shadow">
       <CardContent className="p-4">
         <Link
-          href={`/${user.username}`}
+          href={profilePath(user.username)}
           className="flex flex-col justify-between h-full items-start space-x-4"
         >
           <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center overflow-hidden">

@@ -1,4 +1,5 @@
 import ProfileClient from "@/components/profile/ProfileClient";
+import { normalizeUsername } from "@/lib/routes";
 import { Metadata } from "next";
 
 export async function generateMetadata({
@@ -8,7 +9,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { username } = await params;
   return {
-    title: username.toUpperCase(),
+    title: normalizeUsername(username).toUpperCase(),
   };
 }
 export default async function UserProfileLayout({
@@ -19,5 +20,9 @@ export default async function UserProfileLayout({
   params: Promise<{ username: string }>;
 }) {
   const { username } = await params;
-  return <ProfileClient username={username}>{children}</ProfileClient>;
+  return (
+    <ProfileClient username={normalizeUsername(username)}>
+      {children}
+    </ProfileClient>
+  );
 }

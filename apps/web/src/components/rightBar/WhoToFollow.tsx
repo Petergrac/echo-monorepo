@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { useWhoToFollow } from "@/lib/hooks/useSearch";
+import { profilePath } from "@/lib/routes";
 import api from "@/lib/api/axios";
 
 export const WhoToFollow = () => {
@@ -42,7 +43,7 @@ export const WhoToFollow = () => {
   };
 
   const handleUserClick = (username: string) => {
-    router.push(`/@${username}`);
+    router.push(profilePath(username));
   };
 
   return (

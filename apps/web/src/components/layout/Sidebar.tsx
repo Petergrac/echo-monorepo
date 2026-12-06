@@ -13,6 +13,7 @@ import {
   User,
 } from "lucide-react";
 import { useAuthActions, useCurrentUser } from "@/stores/useStore";
+import { profilePath } from "@/lib/routes";
 import { useUnreadCount } from "@/lib/hooks/useNotifications";
 import { useWebSocketStore } from "@/stores/websocket-store";
 import { useLogout } from "@/lib/hooks/useLogout";
@@ -36,7 +37,7 @@ const AppSideBar = () => {
       name: "Explore",
     },
     {
-      url: `/${user?.username}`,
+      url: user ? profilePath(user.username) : "/login",
       icon: User,
       index: 2,
       name: "Profile",
@@ -65,7 +66,7 @@ const AppSideBar = () => {
     <Sidebar>
       <SidebarMenu className="pl-5 pt-5 bg-black h-full outline-none border-none">
         <SidebarMenuItem className="">
-          <Link href={`/${user?.username}`}>
+          <Link href={user ? profilePath(user.username) : "/login"}>
             <Avatar>
               <AvatarImage
                 src={user?.avatar || `https://github.com/shadcn.png`}

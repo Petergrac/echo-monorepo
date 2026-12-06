@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Calendar, MessageCircle } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { profilePath } from "@/lib/routes";
 import { startTransition, useOptimistic, useState } from "react";
 import ProfileEdit from "./ProfileEdit";
 import FullscreenOverlay from "@/components/ui/fullscreen-overlay";
@@ -171,14 +172,14 @@ const ProfileMedia = ({ user }: { user: UserType }) => {
         </div>
         <div className="flex text-gray-500 text-sm pt-2 items-center gap-4 justify-start">
           <Link
-            href={`/${user.username}/following`}
+            href={`${profilePath(user.username)}/following`}
             className="hover:underline  underline-offset-3"
           >
             <span className="text-white font-bold">{user.followingCount} </span>
             Following
           </Link>
           <Link
-            href={`/${user.username}/followers`}
+            href={`${profilePath(user.username)}/followers`}
             className="hover:underline underline-offset-3"
           >
             <span className="text-white font-bold">{user.followersCount} </span>

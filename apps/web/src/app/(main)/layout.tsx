@@ -25,6 +25,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Echo Application | Home",
+  manifest: '/manifest.json',
   description: "Join million users and enjoy other people's posts and stories and share your own.",
 };
 

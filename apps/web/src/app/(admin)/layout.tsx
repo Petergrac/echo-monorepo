@@ -22,6 +22,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Echo Application | Admin",
   description: "Echo admin console.",
+  manifest: "/manifest.json",
 };
 
 /**
