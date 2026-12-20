@@ -50,7 +50,7 @@ export class AuthController {
   /**
    * * Flags for the auth token cookies.
    *
-   * Production is HTTPS end to end (Vercel -> CloudFront), so `Secure` is fine
+   * Production is HTTPS end to end (Vercel -> Caddy), so `Secure` is fine
    * and the access token can be `SameSite=None`. Local dev is served over plain
    * HTTP: browsers discard `Secure` cookies on any http origin except
    * `localhost` (which they treat as trustworthy), and reject `SameSite=None`

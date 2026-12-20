@@ -1,0 +1,7 @@
+# Caddy terminates TLS (Let's Encrypt) and proxies HTTP + WebSocket to the
+# backend. Caddy's automatic HTTPS handles the certificate and the
+# X-Forwarded-* headers the app reads through TRUST_PROXY_HOPS.
+
+{$ECHO_DOMAIN} {
+	reverse_proxy backend:3000
+}

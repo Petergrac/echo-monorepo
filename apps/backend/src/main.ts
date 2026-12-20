@@ -34,9 +34,8 @@ async function bootstrap() {
    */
   app.use(helmet());
   app.use(cookieParser());
-  //* Behind CloudFront (and the Vercel rewrite proxy) the socket address is an
-  //* edge IP, so per-IP throttling and audit logs need the forwarded chain.
-  //* 0 keeps the raw socket address — the right default for local dev.
+  //* Behind the Vercel rewrite + Caddy the socket address is an edge IP, so
+  //* per-IP throttling and audit logs need the forwarded chain (0 locally).
   app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 0));
   app.enableCors({
     origin: getCorsOrigins(),
@@ -44,22 +43,12 @@ async function bootstrap() {
     credentials: true,
   });
 
-  /**
-   * TODO==================  ORIGIN VERIFY =============
-   * CloudFront adds `X-Origin-Verify` to every origin request (the value is
-   * generated in infra/main.tf). Rejecting anything else stops a stranger's
-   * CloudFront distribution from borrowing this origin — the security group
-   * only proves the caller is *some* CloudFront edge. Unset in local dev, so
-   * the check is skipped there.
-   *
-   * A Socket.IO handshake that never reaches Express middleware is still
-   * useless without a single-use ticket minted by this API, and minting is
-   * covered by this check.
-   */
+  //* Optional shared-secret gate: when ORIGIN_VERIFY_SECRET is set, every
+  //* request except /health must carry a matching X-Origin-Verify header.
   const originVerifySecret = process.env.ORIGIN_VERIFY_SECRET;
   if (originVerifySecret) {
     app.use((req: Request, res: Response, next: NextFunction) => {
-      //? The container healthcheck calls localhost directly and never sees CloudFront.
+      //? The container healthcheck calls localhost directly.
       const allowed =
         req.path === '/health' ||
         req.get('x-origin-verify') === originVerifySecret;
