@@ -5,11 +5,11 @@ Two halves:
 | Piece | Where it runs | Why |
 | --- | --- | --- |
 | Next.js web app | Vercel | Free, git-push deploys, global CDN |
-| NestJS backend + Redis + Caddy | One Ampere A1 VM in OCI (`me-dubai-1`) | Long-lived WebSocket server; free tier |
-| Postgres | Prisma Postgres (already provisioned) | Managed, external to Oracle |
+| NestJS backend + Redis + Caddy | One Ampere A1 VM in OCI | Long-lived WebSocket server; free tier |
+| Postgres | External Postgres (already provisioned) | Managed, external to Oracle |
 
 ```text
-browser ──► Vercel (web) ──► Caddy (HTTPS/WSS) ──► backend :3000 ──► Prisma Postgres
+browser ──► Vercel (web) ──► Caddy (HTTPS/WSS) ──► backend :3000 ──► External Postgres
                      └────────► Socket.IO (wss) ────────┘        └──► Redis (same VM)
 ```
 
@@ -104,5 +104,3 @@ ssh -i ~/.ssh/oci_echo ubuntu@<IP>
   certificates survive container restarts.
 - `TRUST_PROXY_HOPS=2` matches browser → Vercel rewrite → Caddy → backend.
 - Redis data lives in the `echo_redis_data` volume; replacing the VM wipes it.
-- No AWS resources are involved anywhere in this stack. Route 53, S3, EC2, ECR,
-  and CloudFront are all gone.
