@@ -44,13 +44,14 @@ async function bootstrap() {
   });
 
   //* Optional shared-secret gate: when ORIGIN_VERIFY_SECRET is set, every
-  //* request except /health must carry a matching X-Origin-Verify header.
+  //* request except /health and /health/live needs X-Origin-Verify.
   const originVerifySecret = process.env.ORIGIN_VERIFY_SECRET;
   if (originVerifySecret) {
     app.use((req: Request, res: Response, next: NextFunction) => {
       //? The container healthcheck calls localhost directly.
       const allowed =
         req.path === '/health' ||
+        req.path === '/health/live' ||
         req.get('x-origin-verify') === originVerifySecret;
       if (allowed) {
         next();

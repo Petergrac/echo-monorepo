@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import * as Sentry from '@sentry/nestjs';
+import { SkipThrottle } from '@nestjs/throttler';
 import {
   DiskHealthIndicator,
   HealthCheck,
@@ -19,6 +20,13 @@ export class HealthController {
     private memory: MemoryHealthIndicator,
   ) {}
 
+  //* Liveness only: no DB or outbound calls, safe for container probes.
+  @Get('live')
+  @SkipThrottle()
+  live() {
+    return { status: 'ok' };
+  }
+
   @Get()
   @HealthCheck()
   check() {
@@ -26,9 +34,7 @@ export class HealthController {
     return this.health
       .check([
         () => this.http.pingCheck('nestjs-docs', 'https://docs.nestjs.com'),
-        //* A cold connection from the EC2 to Prisma Postgres costs ~2 s (the
-        //* pool drops idle connections), so the 1 s default reported a healthy
-        //* database as down. 5 s still surfaces a real outage.
+        //* Cold connections can take ~2 s, so allow 5 s for a real outage.
         () => this.db.pingCheck('database', { timeout: 5000 }),
         () =>
           this.disk.checkStorage('storage', {

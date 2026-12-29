@@ -103,4 +103,6 @@ ssh -i ~/.ssh/oci_echo ubuntu@<IP>
 - Caddy's certificate and account data live in the `echo_caddy_data` volume, so
   certificates survive container restarts.
 - `TRUST_PROXY_HOPS=2` matches browser → Vercel rewrite → Caddy → backend.
+- Docker probes `/health/live` (no DB/external calls); `deploy.sh` checks the
+  full `/health` readiness endpoint (DB + storage) once per deploy.
 - Redis data lives in the `echo_redis_data` volume; replacing the VM wipes it.
